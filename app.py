@@ -380,8 +380,9 @@ def _inject_custom_css() -> None:
   color: var(--text-primary);
 }
 
+div[data-testid="stMainBlockContainer"],
 .block-container {
-  padding-top: 1.05rem !important;
+  padding-top: 4.25rem !important;
   padding-bottom: 1.25rem !important;
   padding-left: 1.5rem !important;
   padding-right: 1.5rem !important;
@@ -389,8 +390,9 @@ def _inject_custom_css() -> None:
 }
 
 header[data-testid="stHeader"] {
-  background: rgba(6, 9, 17, 0.65);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 9, 17, 0.88);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 section[data-testid="stSidebar"] {
