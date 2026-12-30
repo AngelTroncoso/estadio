@@ -12,6 +12,16 @@ Aplicación web interactiva en **Streamlit** y **Three.js** para explorar el nue
 - **Iluminación cinematográfica y videomarcador 360°:** modos de *Día*, *Atardecer* y *Noche* con haces de luz volumétrica desde los reflectores de las cerchas y halo atmosférico en el horizonte, junto a un marcador 360° dinámico adaptado al escenario.
 - **Texturas procedurales (`CanvasTexture`):** césped rayado con líneas reglamentarias alineadas entre las 6 bandejas, acero cepillado, entorno equirectangular de reflejos, graderío azul marino y blanco, hormigón arquitectónico, vallas publicitarias y marcador 360°.
 
+## Digital Twin & Analítica 2026 (7 nuevas mejoras)
+
+1. **Capa de analítica espacial 3D:** superposición translúcida sobre el terreno de juego o las bandejas del hipogeo seleccionable desde la barra lateral: *Mapa de calor (xG / Presión)*, *Red de pases táctica* y *Mapa térmico UV (Hipogeo)*.
+2. **ACES Filmic, sky dome y partículas 3D:** tone mapping cinematográfico `ACESFilmicToneMapping` calibrado por iluminación, cúpula celeste con gradiente atmosférico y campo de estrellas nocturno, además de partículas atmosféricas 3D sutiles.
+3. **HUD de Gemelo Digital en vivo:** contador **FPS** real, progreso instantáneo del hipogeo sincronizado con *Play/Pause*, mini-indicador de las 6 bandejas y botón **Cotas 3D** para proyectar etiquetas sobre el modelo (`Y = 0 m`, `Hipogeo N1–N6`, cerchas, videomarcador 360° y escenario).
+4. **Cinemática de partido y show de drones:** en *Fútbol*, jugadores estilizados en formación táctica y balón en movimiento suave; en *Concierto*, enjambre de drones luminosos (`InstancedMesh`) realizando una coreografía animada sobre la cubierta.
+5. **Materiales PBR avanzados y halos luminosos:** mapas procedurales `bumpMap` y `roughnessMap` en hormigón, lamas metálicas y franjas de césped, junto con sprites de halo suave (`AdditiveBlending`) en reflectores y videomarcador 360°.
+6. **Command Center y pestañas de analítica energética:** nueva organización por pestañas (*Operación del Hipogeo*, *Energía y Ciclo* y *Comparativa y Exportación*) con potencia instantánea estimada (kW) desglosada por subsistema, curva SVG `kW vs. Progreso 0%–100%`, barras de carga por nivel `N1`–`N6` y tabla comparativa de escenarios.
+7. **Exportación de telemetría instantánea:** botones de descarga directa en **CSV** y **JSON** con el estado actual de las 6 bandejas y las métricas energéticas.
+
 ## Estructura del proyecto
 
 ```text

@@ -4,21 +4,19 @@ Genera un documento HTML completamente autónomo con Three.js + OrbitControls
 (vía CDN jsDelivr) y texturas procedurales en CanvasTexture, listo para
 incrustarse en Streamlit mediante ``streamlit.components.v1.html``.
 
-Características principales (v2 — mejoras visuales e interactivas 1–6):
-- Entorno urbano del Paseo de la Castellana: arbolado (InstancedMesh), farolas,
-  rampas de acceso y horizonte urbano con ventanas nocturnas.
-- Reflejos metálicos PBR mediante entorno equirectangular procedural (PMREMGenerator)
-  acorde a Día / Atardecer / Noche.
-- Fachada metálica asimétrica de lamas horizontales en THREE.InstancedMesh y tiras LED RGB.
-- Graderío vivo con afición animada (InstancedMesh), banquillos técnicos, túnel de
-  vestuarios y vallas publicitarias LED perimetrales dinámicas.
-- Detalle FIFA (redes de portería con textura de malla, banderines de córner) y modo
-  Concierto premium (torre FOH, pantallas laterales LED, público con pulseras luminosas).
-- Hipogeo mecánico ultradetallado de 6 niveles: cilindros hidráulicos cromados, vigas de
-  celosía, conductos HVAC, pasarelas amarillas con barandillas, tuberías de riego/drenaje
-  y balizas LED N1–N6 sincronizadas en vivo.
-- Iluminación cinematográfica (haces volumétricos de reflectores) y controles interactivos
-  integrados en el HUD: Auto-órbita, Animar hipogeo (Play/Pause) y Reiniciar cámara.
+Características principales (v3 — Digital Twin 2026):
+- Capas de analítica espacial 3D sobre césped/hipogeo: Mapa de calor (xG / Presión),
+  Red de pases táctica y Mapa térmico UV (Hipogeo).
+- Tone mapping ACES Filmic calibrado por iluminación, sky dome con estrellas nocturnas
+  y sistema de partículas atmosféricas 3D (THREE.Points).
+- HUD de Gemelo Digital con contador FPS real, progreso % instantáneo, mini-indicador
+  de las 6 bandejas y cotas/etiquetas 3D proyectadas con toggle en vivo.
+- Cinemática de partido (22 jugadores estilizados y balón en movimiento en modo Fútbol)
+  y show de drones luminosos (InstancedMesh) en modo Concierto.
+- Materiales PBR avanzados (roughnessMap/bumpMap procedurales en césped, metal y hormigón)
+  y sprites de halo luminoso (AdditiveBlending) en reflectores y videomarcador 360°.
+- Entorno urbano del Paseo de la Castellana, reflejos PMREMGenerator, graderío vivo,
+  detalle FIFA/Concierto premium e hipogeo mecánico de 6 niveles ultradetallado.
 """
 
 from __future__ import annotations
@@ -41,6 +39,18 @@ CAMERA_AERIAL = "Aérea"
 CAMERA_PITCH = "A ras de césped"
 CAMERA_HYPOGEUM = "Corte del hipogeo (6 niveles)"
 CAMERA_TOP = "Cenital"
+
+# Capas de analítica espacial (Digital Twin 2026)
+OVERLAY_NONE = "Ninguno"
+OVERLAY_HEATMAP = "Mapa de calor (xG / Presión)"
+OVERLAY_PASSING = "Red de pases táctica"
+OVERLAY_UV = "Mapa térmico UV (Hipogeo)"
+ANALYTICS_OVERLAYS = (
+    OVERLAY_NONE,
+    OVERLAY_HEATMAP,
+    OVERLAY_PASSING,
+    OVERLAY_UV,
+)
 
 # Parámetros compartidos entre Python y JavaScript para la curva mecánica
 # secuencial de las 6 bandejas del hipogeo.
@@ -132,6 +142,8 @@ def build_stadium_html(
     camera_preset: str = CAMERA_AERIAL,
     height_px: int = 700,
     show_concert_stage: Optional[bool] = None,
+    analytics_overlay: str = OVERLAY_NONE,
+    show_annotations: bool = False,
 ) -> str:
     """Construye el HTML completo e independiente del visor 3D del Bernabéu."""
     safe_height = max(360, int(height_px))
@@ -139,6 +151,8 @@ def build_stadium_html(
         stage_visible = scenario == SCENARIO_CONCERT
     else:
         stage_visible = bool(show_concert_stage)
+
+    overlay_value = str(analytics_overlay) if analytics_overlay in ANALYTICS_OVERLAYS else OVERLAY_NONE
 
     config = {
         "scenario": str(scenario),
@@ -148,6 +162,8 @@ def build_stadium_html(
         "lighting": str(lighting),
         "cameraPreset": str(camera_preset),
         "showConcertStage": stage_visible,
+        "analyticsOverlay": overlay_value,
+        "showAnnotations": bool(show_annotations),
         "trayWindowPct": _TRAY_WINDOW_PCT,
         "trayStepPct": _TRAY_STEP_PCT,
         "deepestLevelM": _DEEPEST_LEVEL_M,
@@ -163,6 +179,10 @@ def build_stadium_html(
             "CAMERA_PITCH": CAMERA_PITCH,
             "CAMERA_HYPOGEUM": CAMERA_HYPOGEUM,
             "CAMERA_TOP": CAMERA_TOP,
+            "OVERLAY_NONE": OVERLAY_NONE,
+            "OVERLAY_HEATMAP": OVERLAY_HEATMAP,
+            "OVERLAY_PASSING": OVERLAY_PASSING,
+            "OVERLAY_UV": OVERLAY_UV,
         },
     }
     config_json = _safe_json_for_script(config)
@@ -211,6 +231,45 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   canvas { display: block; width: 100%; height: 100%; outline: none; }
 
+  /* Etiquetas / cotas 3D proyectadas */
+  #annotations-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 8;
+  }
+  .anno-label {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(7, 14, 29, 0.80);
+    border: 1px solid rgba(147, 197, 253, 0.45);
+    color: #f1f5f9;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+  .anno-label::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: -5px;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    transform: translateX(-50%);
+    background: #38bdf8;
+    box-shadow: 0 0 8px #38bdf8;
+  }
+  .anno-label.uv::after { background: #e879f9; box-shadow: 0 0 8px #e879f9; }
+  .anno-label.gold::after { background: #fbbf24; box-shadow: 0 0 8px #fbbf24; }
+
   .hud-top {
     position: absolute;
     top: 12px;
@@ -228,14 +287,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 12px;
+    padding: 6px 11px;
     border-radius: 10px;
-    background: rgba(8, 15, 32, 0.72);
+    background: rgba(8, 15, 32, 0.74);
     border: 1px solid rgba(186, 210, 255, 0.22);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-    font-size: 12px;
+    font-size: 11.5px;
     line-height: 1.25;
     letter-spacing: 0.01em;
   }
@@ -255,10 +314,27 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .hud-stats {
     display: inline-flex;
-    gap: 10px;
+    align-items: center;
+    gap: 9px;
     font-variant-numeric: tabular-nums;
   }
   .hud-stat strong { color: #fde68a; font-weight: 700; }
+  .hud-fps { color: #86efac; font-weight: 700; }
+
+  .tray-mini-strip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 2px;
+  }
+  .tray-mini-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: #22c55e;
+    box-shadow: 0 0 4px rgba(34, 197, 94, 0.6);
+    transition: background 0.15s ease;
+  }
 
   .hud-bottom {
     position: absolute;
@@ -276,6 +352,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .hud-controls {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
     pointer-events: auto;
   }
@@ -287,7 +364,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     gap: 5px;
     padding: 6px 10px;
     border-radius: 8px;
-    background: rgba(10, 19, 38, 0.78);
+    background: rgba(10, 19, 38, 0.80);
     border: 1px solid rgba(186, 210, 255, 0.26);
     color: #e2e8f0;
     font-size: 11px;
@@ -298,8 +375,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
   }
   .hud-btn:hover {
-    background: rgba(30, 58, 110, 0.88);
-    border-color: rgba(147, 197, 253, 0.55);
+    background: rgba(30, 58, 110, 0.90);
+    border-color: rgba(147, 197, 253, 0.58);
   }
   .hud-btn:active { transform: scale(0.97); }
   .hud-btn.active {
@@ -326,7 +403,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .hud-legend {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     padding: 5px 10px;
     border-radius: 8px;
     background: rgba(8, 15, 32, 0.62);
@@ -370,6 +447,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 <body>
 <div id="scene-root">
   <div id="canvas-container"></div>
+  <div id="annotations-layer"></div>
 
   <div class="hud-top">
     <div class="hud-pill">
@@ -379,6 +457,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <span class="hud-meta" id="hud-camera">Aérea</span>
       <span class="hud-sep">|</span>
       <span class="hud-meta" id="hud-lighting">Noche</span>
+      <span class="tray-mini-strip" id="tray-mini-strip" title="Estado en vivo B1–B6">
+        <span class="tray-mini-dot" id="tdot-0"></span>
+        <span class="tray-mini-dot" id="tdot-1"></span>
+        <span class="tray-mini-dot" id="tdot-2"></span>
+        <span class="tray-mini-dot" id="tdot-3"></span>
+        <span class="tray-mini-dot" id="tdot-4"></span>
+        <span class="tray-mini-dot" id="tdot-5"></span>
+      </span>
     </div>
     <div class="hud-pill hud-stats">
       <span class="hud-stat">Hipogeo <strong id="hud-hypo">0%</strong></span>
@@ -386,6 +472,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <span class="hud-stat">Techo <strong id="hud-roof">100%</strong></span>
       <span class="hud-sep">·</span>
       <span class="hud-stat">Fachada <strong id="hud-facade">100%</strong></span>
+      <span class="hud-sep">·</span>
+      <span class="hud-fps" id="hud-fps">60 FPS</span>
     </div>
   </div>
 
@@ -393,6 +481,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="hud-controls">
       <button type="button" class="hud-btn" id="btn-orbit" title="Activar o desactivar giro automático">⟳ Auto-órbita</button>
       <button type="button" class="hud-btn" id="btn-hypo-play" title="Animar el hipogeo de 0% a 100% en vivo">▶ Animar hipogeo</button>
+      <button type="button" class="hud-btn" id="btn-annotations" title="Mostrar u ocultar cotas y etiquetas 3D">⌖ Cotas 3D</button>
       <button type="button" class="hud-btn" id="btn-reset-cam" title="Volver al encuadre recomendado">⌂ Reiniciar cámara</button>
     </div>
     <div class="hud-hint">Arrastrar: Rotar · Rueda: Zoom · Clic der.: Desplazar</div>
@@ -424,19 +513,24 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   let liveHypoPct = CONFIG.hypogeumProgress;
   let hypoAnimating = false;
   let hypoDirection = liveHypoPct >= 99.5 ? -1 : 1;
+  let annotationsVisible = Boolean(CONFIG.showAnnotations);
   let camTransition = null;
 
-  // Actualizar HUD de inmediato
+  // Referencias HUD
   const scenarioEl = document.getElementById("hud-scenario");
   const cameraEl = document.getElementById("hud-camera");
   const lightingEl = document.getElementById("hud-lighting");
   const hypoEl = document.getElementById("hud-hypo");
   const roofEl = document.getElementById("hud-roof");
   const facadeEl = document.getElementById("hud-facade");
+  const fpsEl = document.getElementById("hud-fps");
   const dotEl = document.getElementById("hud-dot");
   const btnOrbit = document.getElementById("btn-orbit");
   const btnHypoPlay = document.getElementById("btn-hypo-play");
+  const btnAnnotations = document.getElementById("btn-annotations");
   const btnResetCam = document.getElementById("btn-reset-cam");
+  const annotationsLayer = document.getElementById("annotations-layer");
+  const miniDots = [0, 1, 2, 3, 4, 5].map(i => document.getElementById("tdot-" + i));
 
   scenarioEl.textContent = CONFIG.scenario.split(" (")[0];
   cameraEl.textContent = CONFIG.cameraPreset;
@@ -446,6 +540,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   facadeEl.textContent = Math.round(CONFIG.facadeOpacity) + "%";
   if (CONFIG.scenario === C.SCENARIO_CONCERT) dotEl.classList.add("concert");
   if (CONFIG.scenario === C.SCENARIO_ENGINEERING) dotEl.classList.add("engineering");
+  if (annotationsVisible) btnAnnotations.classList.add("active");
 
   function showFallback(message) {
     const notice = document.getElementById("fallback-notice");
@@ -476,7 +571,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     return { raw: raw, eased: smoothstep(raw) };
   }
 
-  // PRNG determinista para reproducibilidad visual sin flicker
+  // PRNG determinista
   let rngSeed = 19022026;
   function rand() {
     rngSeed = (rngSeed * 1664525 + 1013904223) >>> 0;
@@ -484,7 +579,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // Renderizador WebGL
+  // Renderizador WebGL con ACESFilmicToneMapping calibrado por iluminación
   // -----------------------------------------------------------------------
   let renderer;
   try {
@@ -505,13 +600,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = CONFIG.lighting === C.LIGHTING_DAY ? 1.04 :
+                                 (CONFIG.lighting === C.LIGHTING_SUNSET ? 1.12 : 1.18);
   renderer.outputEncoding = THREE.sRGBEncoding;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
 
-  const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.5, 1100);
+  const camera = new THREE.PerspectiveCamera(42, initW / initH, 0.5, 1150);
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.065;
@@ -522,7 +618,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   controls.maxPolarAngle = Math.PI * 0.56;
   controls.minPolarAngle = 0.06;
 
-  // Cancelar transición suave si el usuario arrastra manualmente
   controls.addEventListener("start", function () {
     camTransition = null;
   });
@@ -560,7 +655,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // Texturas procedurales (CanvasTexture — cero archivos externos)
+  // Texturas procedurales PBR y Analítica Espacial (cero archivos externos)
   // -----------------------------------------------------------------------
   function makeSkyTexture(mode) {
     const c = document.createElement("canvas");
@@ -597,7 +692,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     return tex;
   }
 
-  // Mejora 2: Mapa de entorno equirectangular procedural para reflejos PBR metálicos
   function buildProceduralEnvMap(mode) {
     const c = document.createElement("canvas");
     c.width = 512; c.height = 256;
@@ -627,7 +721,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 512, 256);
 
-    // Puntos especulares (sol / luces urbanas / LEDs)
     if (mode === C.LIGHTING_DAY) {
       const rg = ctx.createRadialGradient(340, 68, 4, 340, 68, 65);
       rg.addColorStop(0, "rgba(255,252,235,0.95)");
@@ -687,6 +780,156 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(3, 1);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  // PBR: bumpMap/roughnessMap para metal cepillado y hormigón
+  function makeNoiseBumpTexture(width, height, horizontalStreak) {
+    const c = document.createElement("canvas");
+    c.width = width; c.height = height;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(0, 0, width, height);
+    const n = horizontalStreak ? 400 : 3200;
+    for (let i = 0; i < n; i++) {
+      const v = Math.floor(96 + rand() * 64);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      if (horizontalStreak) {
+        ctx.fillRect(0, rand() * height, width, 1 + rand() * 2);
+      } else {
+        ctx.fillRect(rand() * width, rand() * height, 2 + rand() * 4, 2 + rand() * 4);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    return tex;
+  }
+
+  // PBR: roughnessMap de franjas de corte del césped
+  function makeTurfRoughnessCanvas() {
+    const W = 512, H = 256;
+    const c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const ctx = c.getContext("2d");
+    const stripes = 18;
+    const sw = W / stripes;
+    for (let i = 0; i < stripes; i++) {
+      ctx.fillStyle = (i % 2 === 0) ? "#dcdcdc" : "#b4b4b4";
+      ctx.fillRect(i * sw, 0, sw + 1, H);
+    }
+    return c;
+  }
+
+  // Sprite de halo radial para reflectores y videomarcador
+  function makeGlowSpriteTexture(innerColor) {
+    const c = document.createElement("canvas");
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext("2d");
+    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
+    g.addColorStop(0.0, innerColor || "rgba(255,255,255,0.95)");
+    g.addColorStop(0.32, "rgba(186,230,253,0.45)");
+    g.addColorStop(1.0, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  // Mejora 1: Texturas de analítica espacial 3D
+  function makeHeatmapTexture() {
+    const c = document.createElement("canvas");
+    c.width = 1024; c.height = 660;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    const blobs = [
+      { x: 165, y: 330, r: 175, c1: "rgba(239,68,68,0.82)", c2: "rgba(250,204,21,0.42)" },
+      { x: 860, y: 330, r: 195, c1: "rgba(239,68,68,0.88)", c2: "rgba(249,115,22,0.45)" },
+      { x: 745, y: 175, r: 135, c1: "rgba(250,204,21,0.68)", c2: "rgba(34,211,238,0.28)" },
+      { x: 745, y: 485, r: 125, c1: "rgba(250,204,21,0.62)", c2: "rgba(34,211,238,0.26)" },
+      { x: 512, y: 330, r: 210, c1: "rgba(34,211,238,0.52)", c2: "rgba(59,130,246,0.22)" },
+      { x: 340, y: 220, r: 130, c1: "rgba(16,185,129,0.48)", c2: "rgba(59,130,246,0.16)" },
+      { x: 350, y: 440, r: 120, c1: "rgba(16,185,129,0.45)", c2: "rgba(59,130,246,0.14)" }
+    ];
+    blobs.forEach(b => {
+      const g = ctx.createRadialGradient(b.x, b.y, 12, b.x, b.y, b.r);
+      g.addColorStop(0.0, b.c1);
+      g.addColorStop(0.52, b.c2);
+      g.addColorStop(1.0, "rgba(0,0,0,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makePassingNetworkTexture() {
+    const c = document.createElement("canvas");
+    c.width = 1024; c.height = 660;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+
+    const nodes = [
+      [115, 330, "1"], [285, 160, "2"], [265, 330, "4"], [285, 500, "3"],
+      [485, 145, "8"], [470, 330, "5"], [485, 515, "6"],
+      [690, 175, "11"], [710, 330, "10"], [690, 485, "7"], [860, 330, "9"]
+    ];
+    const links = [
+      [0,2,2],[1,4,5],[2,5,7],[3,6,5],[4,7,6],[5,8,8],[6,9,5],[5,4,6],[5,6,6],
+      [4,8,7],[6,8,6],[7,10,5],[8,10,8],[9,10,6],[1,5,4],[3,5,4]
+    ];
+    links.forEach(lk => {
+      const a = nodes[lk[0]], b = nodes[lk[1]], w = lk[2];
+      const mx = (a[0] + b[0]) * 0.5;
+      const my = (a[1] + b[1]) * 0.5 - 24;
+      ctx.strokeStyle = w >= 7 ? "rgba(250,204,21,0.85)" : "rgba(56,189,248,0.72)";
+      ctx.lineWidth = w * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.quadraticCurveTo(mx, my, b[0], b[1]);
+      ctx.stroke();
+    });
+    nodes.forEach(nd => {
+      ctx.beginPath();
+      ctx.arc(nd[0], nd[1], 19, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(15,23,42,0.88)";
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#fde047";
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "bold 18px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(nd[2], nd[0], nd[1]);
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeUvThermalSliceTexture() {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 512;
+    const ctx = c.getContext("2d");
+    const g = ctx.createLinearGradient(0, 0, 256, 0);
+    g.addColorStop(0.0, "rgba(107,33,168,0.68)");
+    g.addColorStop(0.28, "rgba(217,70,239,0.82)");
+    g.addColorStop(0.5, "rgba(245,158,11,0.85)");
+    g.addColorStop(0.72, "rgba(217,70,239,0.82)");
+    g.addColorStop(1.0, "rgba(107,33,168,0.68)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 512);
+    // Líneas de barras UV emisoras
+    ctx.strokeStyle = "rgba(255,240,255,0.55)";
+    ctx.lineWidth = 4;
+    for (let x = 24; x < 256; x += 52) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
     tex.encoding = THREE.sRGBEncoding;
     return tex;
   }
@@ -823,7 +1066,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           : "REAL MADRID CF  •  ESTADIO SANTIAGO BERNABÉU  •  ");
     ctx.fillText(msg + msg, 512, 33);
     const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(2, 1);
     tex.encoding = THREE.sRGBEncoding;
     return tex;
@@ -996,7 +1239,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // Cielo e iluminación cinematográfica (Día / Atardecer / Noche)
+  // Sky dome, estrellas nocturnas y partículas atmosféricas 3D (Mejora 2)
   // -----------------------------------------------------------------------
   const skyGeo = new THREE.SphereGeometry(580, 32, 20);
   const skyMat = new THREE.MeshBasicMaterial({
@@ -1011,9 +1254,60 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   } else if (CONFIG.lighting === C.LIGHTING_SUNSET) {
     scene.fog = new THREE.FogExp2(0x3a2444, 0.0013);
   } else {
-    scene.fog = new THREE.FogExp2(0x071022, 0.00125);
+    scene.fog = new THREE.FogExp2(0x071022, 0.0012);
   }
 
+  // Campo de estrellas visible en Noche y sutilmente en Atardecer
+  if (CONFIG.lighting !== C.LIGHTING_DAY) {
+    const starCount = CONFIG.lighting === C.LIGHTING_NIGHT ? 900 : 280;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const r = 460 + rand() * 80;
+      const theta = rand() * Math.PI * 2;
+      const phi = rand() * Math.PI * 0.44;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi) + 25;
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xe2e8f0,
+      size: CONFIG.lighting === C.LIGHTING_NIGHT ? 1.85 : 1.2,
+      transparent: true,
+      opacity: CONFIG.lighting === C.LIGHTING_NIGHT ? 0.85 : 0.42,
+      depthWrite: false
+    });
+    scene.add(new THREE.Points(starGeo, starMat));
+  }
+
+  // Partículas atmosféricas 3D flotantes
+  const atmCount = 280;
+  const atmPos = new Float32Array(atmCount * 3);
+  for (let i = 0; i < atmCount; i++) {
+    atmPos[i * 3] = (rand() - 0.5) * 230;
+    atmPos[i * 3 + 1] = -8 + rand() * 78;
+    atmPos[i * 3 + 2] = (rand() - 0.5) * 190;
+  }
+  const atmGeo = new THREE.BufferGeometry();
+  atmGeo.setAttribute("position", new THREE.BufferAttribute(atmPos, 3));
+  const atmColor = CONFIG.scenario === C.SCENARIO_CONCERT
+    ? 0xf472b6
+    : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0xfcd34d : (CONFIG.lighting === C.LIGHTING_DAY ? 0xffffff : 0x93c5fd));
+  const atmMat = new THREE.PointsMaterial({
+    color: atmColor,
+    size: CONFIG.scenario === C.SCENARIO_CONCERT ? 1.35 : 0.95,
+    transparent: true,
+    opacity: CONFIG.lighting === C.LIGHTING_DAY ? 0.25 : 0.42,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending
+  });
+  const atmPoints = new THREE.Points(atmGeo, atmMat);
+  scene.add(atmPoints);
+
+  // -----------------------------------------------------------------------
+  // Iluminación cinematográfica
+  // -----------------------------------------------------------------------
   const hemi = new THREE.HemisphereLight(
     CONFIG.lighting === C.LIGHTING_DAY ? 0xdbeeff : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0xffb38a : 0x5c84c8),
     CONFIG.lighting === C.LIGHTING_DAY ? 0x586270 : 0x111827,
@@ -1049,19 +1343,33 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   rimLight.position.set(-140, 85, -120);
   scene.add(rimLight);
 
-  // Focos interiores del estadio desde las cerchas principales
   const floodIntensity = CONFIG.lighting === C.LIGHTING_NIGHT ? 2.1 : (CONFIG.lighting === C.LIGHTING_SUNSET ? 1.35 : 0.4);
   const floodPositions = [
     [-34, 42, -23], [0, 42, -23], [34, 42, -23],
     [-34, 42, 23], [0, 42, 23], [34, 42, 23]
   ];
+  const glowTex = makeGlowSpriteTexture("rgba(255,255,255,0.95)");
   floodPositions.forEach(fp => {
     const fl = new THREE.PointLight(0xeef6ff, floodIntensity, 168, 1.4);
     fl.position.set(fp[0], fp[1], fp[2]);
     scene.add(fl);
+    // Glow sprites suaves en reflectores de las cerchas (Mejora 5)
+    if (CONFIG.lighting !== C.LIGHTING_DAY) {
+      const spMat = new THREE.SpriteMaterial({
+        map: glowTex,
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: CONFIG.lighting === C.LIGHTING_NIGHT ? 0.52 : 0.28,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const sp = new THREE.Sprite(spMat);
+      sp.position.set(fp[0], fp[1] + 1.1, fp[2]);
+      sp.scale.set(16, 16, 1);
+      scene.add(sp);
+    }
   });
 
-  // Mejora 6: Haces volumétricos suaves desde los reflectores de las cerchas (Noche/Atardecer)
   if (CONFIG.lighting !== C.LIGHTING_DAY) {
     const beamOp = CONFIG.lighting === C.LIGHTING_NIGHT ? 0.055 : 0.032;
     const beamMat = new THREE.MeshBasicMaterial({
@@ -1082,7 +1390,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     });
   }
 
-  // Luces dentro de la bóveda subterránea del hipogeo
   const hypoAmbient = new THREE.PointLight(0xd946ef, isCutaway ? 2.4 : 1.5, 155, 1.2);
   hypoAmbient.position.set(0, -14, 24);
   scene.add(hypoAmbient);
@@ -1094,11 +1401,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   scene.add(hypoRightLight);
 
   // -----------------------------------------------------------------------
-  // Plaza exterior / explanada + ENTORNO URBANO (Paseo de la Castellana)
+  // Plaza exterior / explanada + Paseo de la Castellana
   // -----------------------------------------------------------------------
   const plazaTex = makePlazaTexture();
+  const concreteBump = makeNoiseBumpTexture(256, 256, false);
+  concreteBump.repeat.set(6, 6);
   const plazaMat = new THREE.MeshStandardMaterial({
     map: plazaTex,
+    bumpMap: concreteBump,
+    bumpScale: 0.14,
     roughness: 0.88,
     metalness: 0.08,
     color: CONFIG.lighting === C.LIGHTING_DAY ? 0xd8dee9 : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0xc2b8c8 : 0x8b98ae)
@@ -1126,7 +1437,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   plazaMesh.receiveShadow = true;
   scene.add(plazaMesh);
 
-  // Calzada sutil del Paseo de la Castellana (lado oeste/trasero)
   const roadMat = new THREE.MeshStandardMaterial({
     color: CONFIG.lighting === C.LIGHTING_DAY ? 0x4b5563 : 0x1f2937,
     roughness: 0.92,
@@ -1138,7 +1448,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   castellana.receiveShadow = true;
   scene.add(castellana);
 
-  // Líneas de carril en la avenida
   const laneMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.55 });
   for (let lz = -190; lz <= 190; lz += 22) {
     const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 10), laneMat);
@@ -1147,18 +1456,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     scene.add(dash);
   }
 
-  // Rampas/accesos perimetrales de la plaza (respetando la ventana frontal en corte)
   const rampMat = new THREE.MeshStandardMaterial({
     color: CONFIG.lighting === C.LIGHTING_DAY ? 0xbec8d6 : 0x4b5563,
     roughness: 0.8,
     metalness: 0.1
   });
-  [
-    { x: -112, z: -30, ry: 0 },
-    { x: -112, z:  30, ry: 0 },
-    { x:  112, z: -30, ry: Math.PI },
-    { x:  112, z:  30, ry: Math.PI }
-  ].forEach(rm => {
+  [{ x: -112, z: -30, ry: 0 }, { x: -112, z: 30, ry: 0 },
+   { x: 112, z: -30, ry: Math.PI }, { x: 112, z: 30, ry: Math.PI }].forEach(rm => {
     const ramp = new THREE.Mesh(new THREE.BoxGeometry(16, 1.3, 18), rampMat);
     ramp.position.set(rm.x, 0.2, rm.z);
     ramp.rotation.y = rm.ry;
@@ -1166,22 +1470,17 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     scene.add(ramp);
   });
 
-  // Mejora 1: Arbolado perimetral en THREE.InstancedMesh (Paseo de la Castellana y bulevares)
+  // Arbolado perimetral en THREE.InstancedMesh
   const treeCoords = [];
   for (let tz = -155; tz <= 155; tz += 22) {
     treeCoords.push([-125, tz]);
     treeCoords.push([-172, tz]);
-    if (Math.abs(tz) > 48) {
-      treeCoords.push([126, tz]);
-    }
+    if (Math.abs(tz) > 48) treeCoords.push([126, tz]);
   }
   for (let tx = -95; tx <= 95; tx += 24) {
     treeCoords.push([tx, -108]);
-    if (!isCutaway || Math.abs(tx) > 80) {
-      treeCoords.push([tx, 108]);
-    }
+    if (!isCutaway || Math.abs(tx) > 80) treeCoords.push([tx, 108]);
   }
-
   const trunkInst = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.45, 0.65, 5.2, 6),
     new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.95 }),
@@ -1213,7 +1512,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   crownInst.instanceMatrix.needsUpdate = true;
   scene.add(trunkInst, crownInst);
 
-  // Farolas / bolardos con halos suaves nocturnos
+  // Farolas con halos suaves
   const lampPositions = [];
   for (let i = 0; i < 16; i++) {
     const ang = (i / 16) * Math.PI * 2;
@@ -1223,9 +1522,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     lampPositions.push([lx, lz]);
   }
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.35 });
-  const bulbMat = new THREE.MeshBasicMaterial({
-    color: CONFIG.lighting === C.LIGHTING_DAY ? 0xf8fafc : 0xfde68a
-  });
+  const bulbMat = new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0xf8fafc : 0xfde68a });
   const haloSpriteMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
     transparent: true,
@@ -1247,36 +1544,35 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
   });
 
-  // Silueta urbana sutil de edificios en el horizonte
+  // Silueta urbana
   const bldgTex = makeBuildingFacadeTexture(CONFIG.lighting);
-  const bldgMat = new THREE.MeshStandardMaterial({
-    map: bldgTex,
-    roughness: 0.78,
-    metalness: 0.22
-  });
-  const bldgPositions = [
+  const bldgMat = new THREE.MeshStandardMaterial({ map: bldgTex, roughness: 0.78, metalness: 0.22 });
+  [
     [-225, -110, 32, 82, 26], [-230, -52, 28, 108, 30], [-228, 18, 34, 74, 28],
     [-224, 88, 30, 96, 26], [-210, 152, 36, 62, 28],
     [-115, -185, 42, 68, 28], [-45, -195, 38, 88, 30], [25, -192, 46, 58, 26],
     [102, -182, 34, 92, 28], [185, -145, 36, 64, 30],
     [220, -68, 30, 78, 28], [225, 10, 34, 56, 30], [218, 84, 32, 70, 26]
-  ];
-  bldgPositions.forEach(bp => {
+  ].forEach(bp => {
     const bm = new THREE.Mesh(new THREE.BoxGeometry(bp[2], bp[3], bp[4]), bldgMat);
     bm.position.set(bp[0], bp[3] / 2 - 0.5, bp[1]);
     scene.add(bm);
   });
 
   // -----------------------------------------------------------------------
-  // BÓVEDA SUBTERRÁNEA DEL HIPOGEO ULTRADETALLADA (Mejora 5)
+  // BÓVEDA SUBTERRÁNEA DEL HIPOGEO ULTRADETALLADA
   // -----------------------------------------------------------------------
   const vaultDarkFloorMat = new THREE.MeshStandardMaterial({
     map: makeConcreteTexture(6, 4, true),
+    bumpMap: concreteBump,
+    bumpScale: 0.12,
     roughness: 0.85,
     metalness: 0.12
   });
   const vaultWallMat = new THREE.MeshStandardMaterial({
     map: makeConcreteTexture(5, 2, true),
+    bumpMap: concreteBump,
+    bumpScale: 0.12,
     roughness: 0.82,
     metalness: 0.10,
     side: THREE.FrontSide
@@ -1289,56 +1585,38 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const VAULT_D = 74;
   const VAULT_H = 31.5;
 
-  const vaultFloor = new THREE.Mesh(
-    new THREE.BoxGeometry(VAULT_W, 1.2, VAULT_D),
-    vaultDarkFloorMat
-  );
+  const vaultFloor = new THREE.Mesh(new THREE.BoxGeometry(VAULT_W, 1.2, VAULT_D), vaultDarkFloorMat);
   vaultFloor.position.set(0, -VAULT_H - 0.6, 0);
   vaultFloor.receiveShadow = true;
   hypogeumGroup.add(vaultFloor);
 
-  const backWall = new THREE.Mesh(
-    new THREE.BoxGeometry(VAULT_W, VAULT_H, 1.4),
-    vaultWallMat
-  );
+  const backWall = new THREE.Mesh(new THREE.BoxGeometry(VAULT_W, VAULT_H, 1.4), vaultWallMat);
   backWall.position.set(0, -VAULT_H / 2, -VAULT_D / 2 - 0.7);
   backWall.receiveShadow = true;
   hypogeumGroup.add(backWall);
 
-  const leftWall = new THREE.Mesh(
-    new THREE.BoxGeometry(1.4, VAULT_H, VAULT_D),
-    vaultWallMat
-  );
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(1.4, VAULT_H, VAULT_D), vaultWallMat);
   leftWall.position.set(-VAULT_W / 2 - 0.7, -VAULT_H / 2, 0);
   hypogeumGroup.add(leftWall);
 
-  const rightWall = new THREE.Mesh(
-    new THREE.BoxGeometry(1.4, VAULT_H, VAULT_D),
-    vaultWallMat
-  );
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(1.4, VAULT_H, VAULT_D), vaultWallMat);
   rightWall.position.set(VAULT_W / 2 + 0.7, -VAULT_H / 2, 0);
   hypogeumGroup.add(rightWall);
 
   if (!isCutaway) {
-    const frontWall = new THREE.Mesh(
-      new THREE.BoxGeometry(VAULT_W, VAULT_H, 1.4),
-      vaultWallMat
-    );
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(VAULT_W, VAULT_H, 1.4), vaultWallMat);
     frontWall.position.set(0, -VAULT_H / 2, VAULT_D / 2 + 0.7);
     hypogeumGroup.add(frontWall);
   }
 
-  // Escalas verticales de profundidad (N1..N6)
   const rulerMat = new THREE.MeshBasicMaterial({ map: makeDepthRulerTexture() });
   const rulerLeft = new THREE.Mesh(new THREE.PlaneGeometry(9.5, VAULT_H), rulerMat);
   rulerLeft.position.set(-22, -VAULT_H / 2, -VAULT_D / 2 + 0.15);
   hypogeumGroup.add(rulerLeft);
-
   const rulerRight = new THREE.Mesh(new THREE.PlaneGeometry(9.5, VAULT_H), rulerMat);
   rulerRight.position.set(22, -VAULT_H / 2, -VAULT_D / 2 + 0.15);
   hypogeumGroup.add(rulerRight);
 
-  // Pilastras estructurales y vigas de celosía
   const pillarMat = new THREE.MeshStandardMaterial({ color: 0x3b475c, roughness: 0.68, metalness: 0.35 });
   for (let px = -46; px <= 46; px += 23) {
     const pil = new THREE.Mesh(new THREE.BoxGeometry(1.8, VAULT_H, 2.2), pillarMat);
@@ -1346,14 +1624,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     hypogeumGroup.add(pil);
   }
 
-  // Conductos HVAC (ventilación) en el muro trasero y laterales
   const hvacMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.65, roughness: 0.38 });
   const hvacMain = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, VAULT_W - 8, 12), hvacMat);
   hvacMain.rotation.z = Math.PI / 2;
   hvacMain.position.set(0, -3.2, -VAULT_D / 2 + 2.4);
   hypogeumGroup.add(hvacMain);
 
-  // Tuberías de riego/drenaje azules y verdes
   const pipeBlueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.5, roughness: 0.38 });
   const pipeGreenMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, metalness: 0.45, roughness: 0.42 });
   [-54.6, 54.6].forEach(px => {
@@ -1365,7 +1641,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     hypogeumGroup.add(p2);
   });
 
-  // Pasarelas de mantenimiento amarillas con barandillas
   const safetyYellowMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.35, roughness: 0.48 });
   [-10.7, -19.1, -27.5].forEach(wy => {
     const deck = new THREE.Mesh(new THREE.BoxGeometry(VAULT_W - 6, 0.35, 2.2), safetyYellowMat);
@@ -1376,7 +1651,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     hypogeumGroup.add(railTop);
   });
 
-  // Balizas LED de estado N1–N6 sincronizadas con el progreso real del hipogeo
   const levelBeaconMaterials = [];
   const levelBeamMat = new THREE.MeshBasicMaterial({
     color: 0xd946ef,
@@ -1398,20 +1672,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     });
   }
 
-  // Columnas/rieles verticales + cilindros hidráulicos telescópicos cromados
   const railMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.28 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.96, roughness: 0.12 });
-  const railCoords = [
-    [-9.5, -35], [9.5, -35],
-    [-9.5, 35], [9.5, 35],
-    [-9.5, -18], [9.5, -18],
-    [-9.5, 18], [9.5, 18]
-  ];
-  railCoords.forEach((rc, idx) => {
+  [
+    [-9.5, -35], [9.5, -35], [-9.5, 35], [9.5, 35],
+    [-9.5, -18], [9.5, -18], [-9.5, 18], [9.5, 18]
+  ].forEach((rc, idx) => {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.65, VAULT_H - 0.3, 0.65), railMat);
     rail.position.set(rc[0], -VAULT_H / 2, rc[1]);
     hypogeumGroup.add(rail);
-
     if (idx < 4) {
       const cylBase = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.68, VAULT_H * 0.55, 10), pillarMat);
       cylBase.position.set(rc[0] + (rc[0] < 0 ? -1.1 : 1.1), -VAULT_H + (VAULT_H * 0.275), rc[1]);
@@ -1423,7 +1692,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   });
 
   // -----------------------------------------------------------------------
-  // 6 BANDEJAS MECÁNICAS DE CÉSPED + LOSA SUPERIOR DE HORMIGÓN
+  // 6 BANDEJAS MECÁNICAS DE CÉSPED + PBR roughnessMap + OVERLAY TÉRMICO UV
   // -----------------------------------------------------------------------
   const PITCH_LEN = 105.0;
   const PITCH_WID = 68.0;
@@ -1432,11 +1701,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const TRAY_THICK = 1.15;
 
   const fullPitchCanvas = makeFullPitchCanvas();
+  const fullTurfRoughCanvas = makeTurfRoughnessCanvas();
+  const uvThermalTex = makeUvThermalSliceTexture();
   const netTex = makeGoalNetTexture();
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.78, roughness: 0.36 });
   const bogieMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.42 });
   const slabMat = new THREE.MeshStandardMaterial({
     map: makeConcreteTexture(2, 4, false),
+    bumpMap: concreteBump,
+    bumpScale: 0.08,
     roughness: 0.82,
     metalness: 0.08,
     color: 0xbac4d4,
@@ -1465,26 +1738,50 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     sliceTex.encoding = THREE.sRGBEncoding;
     sliceTex.anisotropy = 4;
 
+    // PBR roughnessMap por franja
+    const roughSlice = document.createElement("canvas");
+    roughSlice.width = Math.round(fullTurfRoughCanvas.width / TRAY_COUNT);
+    roughSlice.height = fullTurfRoughCanvas.height;
+    roughSlice.getContext("2d").drawImage(
+      fullTurfRoughCanvas,
+      i * roughSlice.width, 0, roughSlice.width, roughSlice.height,
+      0, 0, roughSlice.width, roughSlice.height
+    );
+    const roughTex = new THREE.CanvasTexture(roughSlice);
+
     const turfMat = new THREE.MeshStandardMaterial({
       map: sliceTex,
-      roughness: 0.92,
+      roughnessMap: roughTex,
+      roughness: 0.94,
       metalness: 0.02
     });
 
     const trayGroup = new THREE.Group();
 
-    const turfMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(TRAY_X - 0.04, 0.24, PITCH_WID),
-      turfMat
-    );
+    const turfMesh = new THREE.Mesh(new THREE.BoxGeometry(TRAY_X - 0.04, 0.24, PITCH_WID), turfMat);
     turfMesh.position.y = -0.12;
     turfMesh.receiveShadow = true;
     trayGroup.add(turfMesh);
 
-    const frameMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(TRAY_X - 0.08, TRAY_THICK - 0.24, PITCH_WID - 0.2),
-      steelMat
-    );
+    // Overlay térmico UV sobre cada bandeja si está seleccionado
+    if (CONFIG.analyticsOverlay === C.OVERLAY_UV) {
+      const uvOverlayMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(TRAY_X - 0.2, PITCH_WID - 0.4),
+        new THREE.MeshBasicMaterial({
+          map: uvThermalTex,
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2
+        })
+      );
+      uvOverlayMesh.rotation.x = -Math.PI / 2;
+      uvOverlayMesh.position.y = 0.09;
+      trayGroup.add(uvOverlayMesh);
+    }
+
+    const frameMesh = new THREE.Mesh(new THREE.BoxGeometry(TRAY_X - 0.08, TRAY_THICK - 0.24, PITCH_WID - 0.2), steelMat);
     frameMesh.position.y = -0.24 - (TRAY_THICK - 0.24) / 2;
     frameMesh.castShadow = true;
     trayGroup.add(frameMesh);
@@ -1496,10 +1793,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     [
-      [-TRAY_X / 2 + 0.6, -PITCH_WID / 2 - 0.25],
-      [ TRAY_X / 2 - 0.6, -PITCH_WID / 2 - 0.25],
-      [-TRAY_X / 2 + 0.6,  PITCH_WID / 2 + 0.25],
-      [ TRAY_X / 2 - 0.6,  PITCH_WID / 2 + 0.25]
+      [-TRAY_X / 2 + 0.6, -PITCH_WID / 2 - 0.25], [TRAY_X / 2 - 0.6, -PITCH_WID / 2 - 0.25],
+      [-TRAY_X / 2 + 0.6,  PITCH_WID / 2 + 0.25], [TRAY_X / 2 - 0.6,  PITCH_WID / 2 + 0.25]
     ].forEach(bp => {
       const bogie = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.65, 0.55), bogieMat);
       bogie.position.set(bp[0], -0.68, bp[1]);
@@ -1508,20 +1803,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     const uvMat = new THREE.MeshBasicMaterial({ color: 0x3b2c4d });
     trayUvMaterials.push({ mat: uvMat, active: false });
-
     for (let ux = -6; ux <= 6; ux += 4) {
       const uvBar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.18, PITCH_WID - 4), uvMat);
       uvBar.position.set(ux, -TRAY_THICK - 0.1, 0);
       trayGroup.add(uvBar);
     }
-    const uvEdge = new THREE.Mesh(
-      new THREE.BoxGeometry(TRAY_X - 0.6, 0.22, 0.28),
-      uvMat
-    );
+    const uvEdge = new THREE.Mesh(new THREE.BoxGeometry(TRAY_X - 0.6, 0.22, 0.28), uvMat);
     uvEdge.position.set(0, -0.45, PITCH_WID / 2 + 0.04);
     trayGroup.add(uvEdge);
 
-    // Detalle FIFA: Porterías con red translúcida de malla + banderines de córner
     if (!CONFIG.showConcertStage && (i === 0 || i === 5)) {
       const goal = buildGoal(i === 0 ? -1 : 1);
       goal.position.set(i === 0 ? -TRAY_X / 2 + 0.55 : TRAY_X / 2 - 0.55, 0, 0);
@@ -1544,16 +1834,32 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       index: i
     });
 
-    const cover = new THREE.Mesh(
-      new THREE.BoxGeometry(TRAY_X - 0.05, 0.22, PITCH_WID),
-      slabMat
-    );
-    if (isCutaway) {
-      cover.scale.z = 0.58;
-    }
+    const cover = new THREE.Mesh(new THREE.BoxGeometry(TRAY_X - 0.05, 0.22, PITCH_WID), slabMat);
+    if (isCutaway) cover.scale.z = 0.58;
     cover.receiveShadow = true;
     scene.add(cover);
     slabCovers.push(cover);
+  }
+
+  // Capa de Analítica Espacial sobre el terreno de juego (Heatmap / Red de pases)
+  if (CONFIG.analyticsOverlay === C.OVERLAY_HEATMAP || CONFIG.analyticsOverlay === C.OVERLAY_PASSING) {
+    const ovTex = CONFIG.analyticsOverlay === C.OVERLAY_HEATMAP
+      ? makeHeatmapTexture()
+      : makePassingNetworkTexture();
+    const ovPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(PITCH_LEN - 0.5, PITCH_WID - 0.5),
+      new THREE.MeshBasicMaterial({
+        map: ovTex,
+        transparent: true,
+        opacity: CONFIG.analyticsOverlay === C.OVERLAY_HEATMAP ? 0.72 : 0.90,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3
+      })
+    );
+    ovPlane.rotation.x = -Math.PI / 2;
+    ovPlane.position.y = 0.16;
+    scene.add(ovPlane);
   }
 
   function applyHypogeumProgress(pct) {
@@ -1568,55 +1874,49 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       const currentX = tObj.homeX * (1.0 - slideT);
       tObj.group.position.set(currentX, descendY, 0);
 
-      // UV activo al bajar profundamente
       const uvActive = (raw >= 0.9999) || (raw > 0.0001 && eased >= 0.65);
       trayUvMaterials[i].active = uvActive;
-      if (!uvActive) {
-        trayUvMaterials[i].mat.color.setHex(0x3b2c4d);
+      if (!uvActive) trayUvMaterials[i].mat.color.setHex(0x3b2c4d);
+
+      // Balizas N1–N6 + mini-strip en HUD
+      let hexColor = 0x22c55e;
+      let cssColor = "#22c55e";
+      if (raw >= 0.9999) {
+        hexColor = 0xe879f9; cssColor = "#e879f9";
+      } else if (raw > 0.0001) {
+        hexColor = 0xf59e0b; cssColor = "#f59e0b";
+      }
+      levelBeaconMaterials[i].color.setHex(hexColor);
+      if (miniDots[i]) {
+        miniDots[i].style.background = cssColor;
+        miniDots[i].style.boxShadow = "0 0 5px " + cssColor;
       }
 
-      // Balizas N1–N6 en el muro trasero
-      if (raw <= 0.0001) {
-        levelBeaconMaterials[i].color.setHex(0x22c55e); // verde superficie
-      } else if (raw >= 0.9999) {
-        levelBeaconMaterials[i].color.setHex(0xe879f9); // violeta hipogeo
-      } else {
-        levelBeaconMaterials[i].color.setHex(0xf59e0b); // ámbar tránsito
-      }
-
-      // Losa superior deslizable de hormigón
       const cover = slabCovers[i];
       const closedAmount = smoothstep(clamp((raw - 0.35) / 0.45, 0, 1));
       cover.visible = closedAmount > 0.04 && !(isCutaway && p > 5 && i >= 1 && i <= 4 && closedAmount < 0.99);
       const zSlide = (1.0 - closedAmount) * (PITCH_WID * 0.95);
-      cover.position.set(
-        tObj.homeX,
-        -0.14,
-        isCutaway ? zSlide - PITCH_WID * 0.21 : zSlide
-      );
+      cover.position.set(tObj.homeX, -0.14, isCutaway ? zSlide - PITCH_WID * 0.21 : zSlide);
+    }
+
+    // Mostrar jugadores solo cuando el césped está en superficie
+    if (matchGroup) {
+      matchGroup.visible = p < 8.0;
     }
   }
-  applyHypogeumProgress(liveHypoPct);
 
   function buildGoal(sideSign) {
     const g = new THREE.Group();
     const postMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.45, roughness: 0.3 });
     const netMat = new THREE.MeshBasicMaterial({
-      map: netTex,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      depthWrite: false
+      map: netTex, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false
     });
     const gw = 7.32, gh = 2.44, gd = 2.0;
     const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, gh, 8), postMat);
     p1.position.set(0, gh / 2, -gw / 2);
-    const p2 = p1.clone();
-    p2.position.z = gw / 2;
+    const p2 = p1.clone(); p2.position.z = gw / 2;
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, gw, 8), postMat);
-    bar.rotation.x = Math.PI / 2;
-    bar.position.set(0, gh, 0);
-
+    bar.rotation.x = Math.PI / 2; bar.position.set(0, gh, 0);
     const net = new THREE.Mesh(new THREE.BoxGeometry(gd, gh, gw), netMat);
     net.position.set(sideSign * (gd / 2), gh / 2, 0);
     g.add(p1, p2, bar, net);
@@ -1625,21 +1925,65 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function buildCornerFlag() {
     const g = new THREE.Group();
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.04, 0.04, 1.55, 6),
-      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
-    );
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.55, 6), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
     pole.position.y = 0.775;
-    const pennant = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.55, 0.34),
-      new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide })
-    );
+    const pennant = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.34), new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide }));
     pennant.position.set(0.28, 1.38, 0);
     g.add(pole, pennant);
     return { group: g, pennant: pennant, phase: rand() * 6.28 };
   }
 
-  // Banquillos técnicos y túnel de vestuarios (lado trasero -Z)
+  // -----------------------------------------------------------------------
+  // Mejora 4: Cinemática de Partido (Fútbol: 22 jugadores + balón animado)
+  // -----------------------------------------------------------------------
+  let matchGroup = null;
+  let ballMesh = null;
+  const playersAnim = [];
+  if (CONFIG.scenario === C.SCENARIO_FOOTBALL && !CONFIG.showConcertStage) {
+    matchGroup = new THREE.Group();
+    const homeKit = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
+    const awayKit = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.55 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe5b899, roughness: 0.7 });
+    const shadowDiscMat = new THREE.MeshBasicMaterial({ color: 0x052e16, transparent: true, opacity: 0.38 });
+
+    const homeForm = [
+      [-46, 0], [-30, -18], [-32, -6], [-32, 6], [-30, 18],
+      [-12, -14], [-14, 0], [-12, 14], [12, -16], [16, 0], [12, 16]
+    ];
+    const awayForm = [
+      [46, 0], [30, -18], [32, -6], [32, 6], [30, 18],
+      [14, -18], [10, -5], [10, 5], [14, 18], [-6, -8], [-6, 8]
+    ];
+
+    function spawnPlayer(px, pz, kitMat, phase) {
+      const pg = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 1.35, 8), kitMat);
+      body.position.y = 0.85;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), skinMat);
+      head.position.y = 1.78;
+      const sh = new THREE.Mesh(new THREE.CircleGeometry(0.62, 10), shadowDiscMat);
+      sh.rotation.x = -Math.PI / 2; sh.position.y = 0.05;
+      pg.add(body, head, sh);
+      pg.position.set(px, 0, pz);
+      matchGroup.add(pg);
+      playersAnim.push({ group: pg, bx: px, bz: pz, phase: phase });
+    }
+    homeForm.forEach((p, idx) => spawnPlayer(p[0], p[1], homeKit, idx * 0.7));
+    awayForm.forEach((p, idx) => spawnPlayer(p[0], p[1], awayKit, idx * 0.8 + 1.5));
+
+    ballMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.32, 12, 12),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+    );
+    ballMesh.position.set(0, 0.34, 0);
+    matchGroup.add(ballMesh);
+
+    scene.add(matchGroup);
+  }
+
+  applyHypogeumProgress(liveHypoPct);
+
+  // Banquillos técnicos y túnel de vestuarios
   if (!CONFIG.showConcertStage) {
     const dugoutGlassMat = new THREE.MeshStandardMaterial({
       color: 0x93c5fd, transparent: true, opacity: 0.35, metalness: 0.3, roughness: 0.1
@@ -1653,13 +1997,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       canopy.position.set(dx, 1.15, -PITCH_WID / 2 - 4.3);
       scene.add(canopy);
     });
-    // Túnel central de vestuarios
     const tunnel = new THREE.Mesh(new THREE.BoxGeometry(6.2, 3.2, 4.5), dugoutFrameMat);
     tunnel.position.set(0, 1.6, -PITCH_WID / 2 - 5.2);
     scene.add(tunnel);
   }
 
-  // Vallas publicitarias LED perimetrales dinámicas (CanvasTexture en movimiento)
   const adRibbonTex = makeAdRibbonTexture();
   const adRibbonMat = new THREE.MeshBasicMaterial({ map: adRibbonTex });
   const adBack = new THREE.Mesh(new THREE.BoxGeometry(PITCH_LEN + 2, 1.05, 0.32), adRibbonMat);
@@ -1672,26 +2014,25 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // ESCENARIO DE CONCIERTO PREMIUM (Mejora 4)
+  // ESCENARIO DE CONCIERTO PREMIUM + DRONE SHOW (InstancedMesh)
   // -----------------------------------------------------------------------
   const concertBeams = [];
   let concertCrowdInst = null;
+  let droneInst = null;
+  const droneCount = 96;
   if (CONFIG.showConcertStage) {
     const stageGroup = new THREE.Group();
     stageGroup.position.set(-30, 0, 0);
 
     const deckMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.35 });
     const deck = new THREE.Mesh(new THREE.BoxGeometry(16, 2.2, 34), deckMat);
-    deck.position.y = 1.1;
-    deck.castShadow = true;
-    deck.receiveShadow = true;
+    deck.position.y = 1.1; deck.castShadow = true; deck.receiveShadow = true;
     stageGroup.add(deck);
 
     const runway = new THREE.Mesh(new THREE.BoxGeometry(18, 1.9, 7), deckMat);
     runway.position.set(14, 0.95, 0);
     stageGroup.add(runway);
 
-    // Tiras LED laterales en la pasarela
     const stripMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
     [-3.55, 3.55].forEach(sz => {
       const s = new THREE.Mesh(new THREE.BoxGeometry(18, 0.25, 0.16), stripMat);
@@ -1716,7 +2057,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     screen.position.set(-5.6, 11.5, 0);
     stageGroup.add(screen);
 
-    // Pantallas LED laterales orientadas al público
     [-19.5, 19.5].forEach(pz => {
       const pa = new THREE.Mesh(new THREE.BoxGeometry(2.6, 12.5, 3.2), deckMat);
       pa.position.set(3.5, 8.2, pz);
@@ -1727,7 +2067,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       stageGroup.add(sideLed);
     });
 
-    // Torre FOH (control de sonido y luces) frente al escenario
     const fohBase = new THREE.Mesh(new THREE.BoxGeometry(6.5, 4.2, 8.5), deckMat);
     fohBase.position.set(58, 2.1, 0);
     stageGroup.add(fohBase);
@@ -1735,16 +2074,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     fohRoof.position.set(58, 7.6, 0);
     stageGroup.add(fohRoof);
 
-    // Haces de luz volumétricos animados
     const beamColors = [0xf43f5e, 0x38bdf8, 0xa855f7, 0xfbbf24];
     for (let bi = 0; bi < 4; bi++) {
       const bMat = new THREE.MeshBasicMaterial({
-        color: beamColors[bi],
-        transparent: true,
-        opacity: 0.14,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide
+        color: beamColors[bi], transparent: true, opacity: 0.14,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       });
       const cone = new THREE.Mesh(new THREE.ConeGeometry(7.5, 34, 16, 1, true), bMat);
       cone.position.set(6, 12, -10.5 + bi * 7);
@@ -1753,16 +2087,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       concertBeams.push({ mesh: cone, phase: bi * 1.4 });
     }
 
-    // Público en pista con pulseras LED luminosas (InstancedMesh)
     const count = 240;
-    const wristGeo = new THREE.SphereGeometry(0.42, 6, 6);
-    const wristMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    concertCrowdInst = new THREE.InstancedMesh(wristGeo, wristMat, count);
+    concertCrowdInst = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.42, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      count
+    );
     const wColors = [new THREE.Color(0xf43f5e), new THREE.Color(0x38bdf8), new THREE.Color(0xfbbf24), new THREE.Color(0xc084fc)];
     for (let k = 0; k < count; k++) {
-      const cx = 14 + rand() * 38;
-      const cz = (rand() - 0.5) * 44;
-      dummy.position.set(cx, 1.0 + rand() * 0.4, cz);
+      dummy.position.set(14 + rand() * 38, 1.0 + rand() * 0.4, (rand() - 0.5) * 44);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       concertCrowdInst.setMatrixAt(k, dummy.matrix);
@@ -1771,12 +2104,24 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     concertCrowdInst.instanceMatrix.needsUpdate = true;
     if (concertCrowdInst.instanceColor) concertCrowdInst.instanceColor.needsUpdate = true;
     stageGroup.add(concertCrowdInst);
-
     scene.add(stageGroup);
+
+    // Enjambre de drones luminosos formando coreografía sobre el estadio
+    droneInst = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.82, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      droneCount
+    );
+    const dColors = [new THREE.Color(0x38bdf8), new THREE.Color(0xf43f5e), new THREE.Color(0xfde047), new THREE.Color(0xc084fc)];
+    for (let di = 0; di < droneCount; di++) {
+      droneInst.setColorAt(di, dColors[di % dColors.length]);
+    }
+    if (droneInst.instanceColor) droneInst.instanceColor.needsUpdate = true;
+    scene.add(droneInst);
   }
 
   // -----------------------------------------------------------------------
-  // GRADERÍO MULTICAPA + AFICIÓN VIVA (Mejora 3)
+  // GRADERÍO MULTICAPA + AFICIÓN VIVA
   // -----------------------------------------------------------------------
   function buildBowlHalf(isFront) {
     const group = new THREE.Group();
@@ -1798,10 +2143,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const u = i / segs;
         const ang = startAngle + u * arcLen;
         const c = Math.cos(ang), s = Math.sin(ang);
-        positions.push(t.rInX * c, t.y0, t.rInZ * s);
-        uvs.push(u, 0);
-        positions.push(t.rOutX * c, t.y1, t.rOutZ * s);
-        uvs.push(u, 1);
+        positions.push(t.rInX * c, t.y0, t.rInZ * s); uvs.push(u, 0);
+        positions.push(t.rOutX * c, t.y1, t.rOutZ * s); uvs.push(u, 1);
       }
       for (let i = 0; i < segs; i++) {
         const a = i * 2, b = a + 1, cc = a + 2, d = a + 3;
@@ -1823,12 +2166,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       });
       const mesh = new THREE.Mesh(geo, seatMat);
       mesh.receiveShadow = true;
-      if (!(isFront && isCutaway && facadeAlpha < 0.12)) {
-        group.add(mesh);
-      }
+      if (!(isFront && isCutaway && facadeAlpha < 0.12)) group.add(mesh);
     });
 
-    // Anillos iluminados de palcos VIP entre niveles
     const vipColor = CONFIG.lighting === C.LIGHTING_DAY ? 0xffe4a3 : 0xfbbf24;
     const vipOpacity = isFront && isCutaway ? Math.max(0.0, facadeAlpha * 0.25) : 0.92;
     [{ rx: 66.8, rz: 47.8, y: 12.2 }, { rx: 78.8, rz: 57.8, y: 26.2 }].forEach(vr => {
@@ -1837,14 +2177,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const ang = startAngle + (i / segs) * arcLen;
         pts.push(new THREE.Vector3(vr.rx * Math.cos(ang), vr.y, vr.rz * Math.sin(ang)));
       }
-      const curve = new THREE.CatmullRomCurve3(pts);
       const vipMesh = new THREE.Mesh(
-        new THREE.TubeGeometry(curve, 36, 0.52, 6, false),
-        new THREE.MeshBasicMaterial({
-          color: vipColor,
-          transparent: vipOpacity < 0.99,
-          opacity: vipOpacity
-        })
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 36, 0.52, 6, false),
+        new THREE.MeshBasicMaterial({ color: vipColor, transparent: vipOpacity < 0.99, opacity: vipOpacity })
       );
       if (vipOpacity > 0.05) group.add(vipMesh);
     });
@@ -1853,23 +2188,19 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   scene.add(buildBowlHalf(false));
-  if (!isCutaway || facadeAlpha > 0.12) {
-    scene.add(buildBowlHalf(true));
-  }
+  if (!isCutaway || facadeAlpha > 0.12) scene.add(buildBowlHalf(true));
 
-  // Afición procedural en las gradas (InstancedMesh, solo mitad trasera en modo corte)
   let crowdMesh = null;
   if (CONFIG.scenario !== C.SCENARIO_ENGINEERING) {
     const crowdCount = isCutaway ? 280 : 520;
-    const specGeo = new THREE.BoxGeometry(0.95, 1.55, 0.95);
-    const specMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    crowdMesh = new THREE.InstancedMesh(specGeo, specMat, crowdCount);
+    crowdMesh = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.95, 1.55, 0.95),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      crowdCount
+    );
     const cPalette = [
-      new THREE.Color(0xf8fafc),
-      new THREE.Color(0xdbeafe),
-      new THREE.Color(0x1d4ed8),
-      new THREE.Color(0x0f2447),
-      new THREE.Color(0xfbbf24)
+      new THREE.Color(0xf8fafc), new THREE.Color(0xdbeafe),
+      new THREE.Color(0x1d4ed8), new THREE.Color(0x0f2447), new THREE.Color(0xfbbf24)
     ];
     for (let i = 0; i < crowdCount; i++) {
       const tier = i % 3;
@@ -1892,9 +2223,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // FACHADA METÁLICA ESCULPIDA CON LAMAS HORIZONTALES (THREE.InstancedMesh)
+  // FACHADA METÁLICA CON LAMAS HORIZONTALES (THREE.InstancedMesh + bumpMap)
   // -----------------------------------------------------------------------
   const metalTex = makeBrushedMetalTexture();
+  const metalBump = makeNoiseBumpTexture(256, 64, true);
   function buildFacadeHeight(angle) {
     return 44.5 + 5.2 * Math.sin(angle * 2 - 0.35) + 2.4 * Math.cos(angle * 3 + 0.4);
   }
@@ -1904,12 +2236,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function createLouverInstancedHalf(isFront, opacityVal) {
-    const rings = 22;
-    const segs = 44;
+    const rings = 22, segs = 44;
     const total = rings * segs;
-    const bladeGeo = new THREE.BoxGeometry(1.0, 0.62, 1.35);
     const bladeMat = new THREE.MeshStandardMaterial({
       map: metalTex,
+      bumpMap: metalBump,
+      bumpScale: 0.08,
       color: CONFIG.lighting === C.LIGHTING_DAY ? 0xedf2f8 : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0xf5d6c6 : 0xcad6e8),
       metalness: 0.90,
       roughness: 0.20,
@@ -1917,7 +2249,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       transparent: opacityVal < 0.99,
       opacity: opacityVal
     });
-    const inst = new THREE.InstancedMesh(bladeGeo, bladeMat, total);
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1.0, 0.62, 1.35), bladeMat, total);
     inst.castShadow = opacityVal > 0.5;
     inst.receiveShadow = true;
 
@@ -1934,7 +2266,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const rad = buildFacadeRadius(ang, yNorm);
         const x = rad.rx * Math.cos(ang);
         const z = rad.rz * Math.sin(ang);
-
         const dAng = 0.02;
         const nx = rad.rx * Math.cos(ang + dAng);
         const nz = rad.rz * Math.sin(ang + dAng);
@@ -1955,11 +2286,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   scene.add(createLouverInstancedHalf(false, 1.0));
   const frontFacadeOpacity = isCutaway ? Math.min(facadeAlpha * 0.48, 0.45) : facadeAlpha;
-  if (frontFacadeOpacity > 0.04) {
-    scene.add(createLouverInstancedHalf(true, frontFacadeOpacity));
-  }
+  if (frontFacadeOpacity > 0.04) scene.add(createLouverInstancedHalf(true, frontFacadeOpacity));
 
-  // Tiras LED RGB perimetrales animadas
   const ledStripMaterials = [];
   function buildLedRim(yNorm, isFront, opacityVal) {
     const pts = [];
@@ -1971,45 +2299,33 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       const y = 1.6 + yNorm * (buildFacadeHeight(ang) - 1.6);
       pts.push(new THREE.Vector3((rad.rx + 1.0) * Math.cos(ang), y, (rad.rz + 1.0) * Math.sin(ang)));
     }
-    const curve = new THREE.CatmullRomCurve3(pts);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: opacityVal < 0.99,
-      opacity: opacityVal
-    });
+    const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: opacityVal < 0.99, opacity: opacityVal });
     ledStripMaterials.push(mat);
-    return new THREE.Mesh(new THREE.TubeGeometry(curve, 44, 0.42, 6, false), mat);
+    return new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 44, 0.42, 6, false), mat);
   }
   scene.add(buildLedRim(0.96, false, 1.0));
   scene.add(buildLedRim(0.46, false, 0.85));
-  if (frontFacadeOpacity > 0.08) {
-    scene.add(buildLedRim(0.96, true, frontFacadeOpacity));
-  }
+  if (frontFacadeOpacity > 0.08) scene.add(buildLedRim(0.96, true, frontFacadeOpacity));
 
   // -----------------------------------------------------------------------
-  // DOS CERCHAS PRINCIPALES Y TECHO RETRÁCTIL ANIMADO
+  // CERCHAS PRINCIPALES Y TECHO RETRÁCTIL
   // -----------------------------------------------------------------------
   const trussMat = new THREE.MeshStandardMaterial({
     color: 0xdbe5f2, metalness: 0.82, roughness: 0.25, envMapIntensity: 1.15
   });
   [-24, 24].forEach(tz => {
-    const span = 188;
-    const topChord = new THREE.Mesh(new THREE.BoxGeometry(span, 1.9, 2.2), trussMat);
-    topChord.position.set(0, 48.2, tz);
-    topChord.castShadow = true;
+    const topChord = new THREE.Mesh(new THREE.BoxGeometry(188, 1.9, 2.2), trussMat);
+    topChord.position.set(0, 48.2, tz); topChord.castShadow = true;
     scene.add(topChord);
-
-    const botChord = new THREE.Mesh(new THREE.BoxGeometry(span - 8, 1.6, 2.0), trussMat);
+    const botChord = new THREE.Mesh(new THREE.BoxGeometry(180, 1.6, 2.0), trussMat);
     botChord.position.set(0, 44.6, tz);
     scene.add(botChord);
-
     for (let dx = -84; dx <= 84; dx += 12) {
       const diag = new THREE.Mesh(new THREE.BoxGeometry(0.9, 4.2, 0.9), trussMat);
       diag.position.set(dx, 46.4, tz);
       diag.rotation.z = ((dx / 12) % 2 === 0) ? 0.55 : -0.55;
       scene.add(diag);
     }
-
     const lightBar = new THREE.Mesh(
       new THREE.BoxGeometry(102, 0.65, 1.1),
       new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0xeef6ff : 0xffffff })
@@ -2020,12 +2336,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   const roofOpenNorm = clamp(CONFIG.roofOpen / 100.0, 0, 1);
   const roofPanelMat = new THREE.MeshStandardMaterial({
-    color: 0xeef4fc,
-    metalness: 0.28,
-    roughness: 0.38,
-    transparent: true,
-    opacity: isCutaway ? 0.48 : 0.88,
-    side: THREE.DoubleSide
+    color: 0xeef4fc, metalness: 0.28, roughness: 0.38,
+    transparent: true, opacity: isCutaway ? 0.48 : 0.88, side: THREE.DoubleSide
   });
   const roofGeo = new THREE.BoxGeometry(116, 0.8, 25.0);
   const roofNorth = new THREE.Mesh(roofGeo, roofPanelMat);
@@ -2038,11 +2350,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   scene.add(roofNorth, roofSouth);
 
   // -----------------------------------------------------------------------
-  // VIDEOMARCADOR SUSPENDIDO 360° (CanvasTexture dinámico)
+  // VIDEOMARCADOR SUSPENDIDO 360° + glow sprites
   // -----------------------------------------------------------------------
   const boardCanvas = document.createElement("canvas");
-  boardCanvas.width = 1024;
-  boardCanvas.height = 128;
+  boardCanvas.width = 1024; boardCanvas.height = 128;
   const boardCtx = boardCanvas.getContext("2d");
   const boardTex = new THREE.CanvasTexture(boardCanvas);
   boardTex.wrapS = THREE.RepeatWrapping;
@@ -2052,12 +2363,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   function updateScoreboardCanvas(timeSec) {
     boardCtx.fillStyle = CONFIG.scenario === C.SCENARIO_CONCERT ? "#140724" : "#07142e";
     boardCtx.fillRect(0, 0, 1024, 128);
-
     boardCtx.fillStyle = CONFIG.scenario === C.SCENARIO_CONCERT ? "#ec4899" :
                          (CONFIG.scenario === C.SCENARIO_ENGINEERING ? "#a855f7" : "#fbbf24");
     boardCtx.fillRect(0, 0, 1024, 8);
     boardCtx.fillRect(0, 120, 1024, 8);
-
     boardCtx.textAlign = "center";
     boardCtx.textBaseline = "middle";
 
@@ -2073,10 +2382,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     } else if (CONFIG.scenario === C.SCENARIO_ENGINEERING) {
       boardCtx.fillStyle = "#e9d5ff";
       boardCtx.font = "bold 36px monospace";
-      boardCtx.fillText(
-        "HIPOGEO 6 NIVELES  •  " + Math.round(liveHypoPct) + "%  •  UV ACTIVE",
-        512, 66
-      );
+      boardCtx.fillText("HIPOGEO 6 NIVELES  •  " + Math.round(liveHypoPct) + "%  •  UV ACTIVE", 512, 66);
     } else {
       const secs = Math.floor((timeSec + 42) % 60);
       const secStr = secs < 10 ? "0" + secs : "" + secs;
@@ -2090,10 +2396,20 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   const haloGeo = new THREE.CylinderGeometry(31, 31, 4.6, 64, 1, true);
   haloGeo.scale(1.62, 1.0, 1.0);
-  const haloMat = new THREE.MeshBasicMaterial({ map: boardTex, side: THREE.DoubleSide });
-  const haloMesh = new THREE.Mesh(haloGeo, haloMat);
+  const haloMesh = new THREE.Mesh(haloGeo, new THREE.MeshBasicMaterial({ map: boardTex, side: THREE.DoubleSide }));
   haloMesh.position.set(0, 34.5, 0);
   scene.add(haloMesh);
+
+  if (CONFIG.lighting !== C.LIGHTING_DAY) {
+    const scoreGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex,
+      color: CONFIG.scenario === C.SCENARIO_CONCERT ? 0xf472b6 : 0x38bdf8,
+      transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    scoreGlow.position.set(0, 34.5, 0);
+    scoreGlow.scale.set(95, 34, 1);
+    scene.add(scoreGlow);
+  }
 
   const cableMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8 });
   for (let ai = 0; ai < 8; ai++) {
@@ -2104,7 +2420,49 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // Mejora 6: Botones interactivos del HUD en vivo
+  // Mejora 3: Cotas / etiquetas 3D proyectadas a HTML
+  // -----------------------------------------------------------------------
+  const annoDefs = [
+    { text: "Césped / Losa Y = 0 m", pos: new THREE.Vector3(0, 1.2, 0), cls: "" },
+    { text: "Hipogeo N1–N6 (-6.5 a -27.5 m)", pos: new THREE.Vector3(0, -16, 18), cls: "uv" },
+    { text: "Cercha Norte (+48 m)", pos: new THREE.Vector3(0, 49.5, -24), cls: "" },
+    { text: "Cercha Sur (+48 m)", pos: new THREE.Vector3(0, 49.5, 24), cls: "" },
+    { text: "Videomarcador 360°", pos: new THREE.Vector3(0, 36.8, -30), cls: "gold" }
+  ];
+  if (CONFIG.showConcertStage) {
+    annoDefs.push({ text: "Escenario Principal", pos: new THREE.Vector3(-30, 22, 0), cls: "gold" });
+  }
+  const annoEls = annoDefs.map(d => {
+    const el = document.createElement("div");
+    el.className = "anno-label" + (d.cls ? " " + d.cls : "");
+    el.textContent = d.text;
+    el.style.display = "none";
+    annotationsLayer.appendChild(el);
+    return { el: el, pos: d.pos };
+  });
+  const projVec = new THREE.Vector3();
+
+  function updateAnnotations() {
+    if (!annotationsVisible) {
+      annoEls.forEach(a => { a.el.style.display = "none"; });
+      return;
+    }
+    const w = root.clientWidth || initW;
+    const h = root.clientHeight || initH;
+    annoEls.forEach(a => {
+      projVec.copy(a.pos).project(camera);
+      if (projVec.z > 1 || projVec.x < -1.05 || projVec.x > 1.05 || projVec.y < -1.05 || projVec.y > 1.05) {
+        a.el.style.display = "none";
+      } else {
+        a.el.style.display = "block";
+        a.el.style.left = ((projVec.x * 0.5 + 0.5) * w) + "px";
+        a.el.style.top = ((-projVec.y * 0.5 + 0.5) * h) + "px";
+      }
+    });
+  }
+
+  // -----------------------------------------------------------------------
+  // Botones interactivos del HUD
   // -----------------------------------------------------------------------
   btnOrbit.addEventListener("click", function () {
     controls.autoRotate = !controls.autoRotate;
@@ -2115,6 +2473,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     hypoAnimating = !hypoAnimating;
     btnHypoPlay.textContent = hypoAnimating ? "⏸ Pausar hipogeo" : "▶ Animar hipogeo";
     btnHypoPlay.classList.toggle("active-purple", hypoAnimating);
+  });
+
+  btnAnnotations.addEventListener("click", function () {
+    annotationsVisible = !annotationsVisible;
+    btnAnnotations.classList.toggle("active", annotationsVisible);
+    updateAnnotations();
   });
 
   btnResetCam.addEventListener("click", function () {
@@ -2128,11 +2492,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   });
 
   // -----------------------------------------------------------------------
-  // Bucle de animación a 60 FPS
+  // Bucle de animación a 60 FPS + medidor FPS real
   // -----------------------------------------------------------------------
   const clock = new THREE.Clock();
   let lastTime = 0;
   let lastBoardUpdate = -1;
+  let fpsFrames = 0;
+  let fpsLastCheck = 0;
 
   function animate() {
     requestAnimationFrame(animate);
@@ -2140,7 +2506,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     const dt = Math.min(0.05, t - lastTime);
     lastTime = t;
 
-    // Transición suave de reinicio de cámara
+    // Contador FPS real promediado cada 0.45s
+    fpsFrames++;
+    if (t - fpsLastCheck >= 0.45) {
+      const fps = Math.round(fpsFrames / (t - fpsLastCheck));
+      fpsEl.textContent = Math.min(144, Math.max(1, fps)) + " FPS";
+      fpsFrames = 0;
+      fpsLastCheck = t;
+    }
+
     if (camTransition) {
       camTransition.t = Math.min(1, camTransition.t + dt * 1.9);
       const k = smoothstep(camTransition.t);
@@ -2151,7 +2525,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     controls.update();
 
-    // Animación en vivo del hipogeo (Play/Pause) sin recargar Streamlit
     if (hypoAnimating) {
       liveHypoPct += hypoDirection * dt * 16.0;
       if (liveHypoPct >= 100.0) { liveHypoPct = 100.0; hypoDirection = -1; }
@@ -2159,17 +2532,50 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       applyHypogeumProgress(liveHypoPct);
     }
 
-    // Desplazamiento continuo de las vallas publicitarias LED
+    // Deriva sutil de partículas atmosféricas
+    atmPoints.rotation.y = t * 0.015;
+    atmPoints.position.y = Math.sin(t * 0.4) * 1.2;
+
+    // Cinemática de partido (jugadores + balón)
+    if (matchGroup && matchGroup.visible) {
+      playersAnim.forEach(p => {
+        p.group.position.x = p.bx + Math.sin(t * 0.7 + p.phase) * 2.2;
+        p.group.position.z = p.bz + Math.cos(t * 0.6 + p.phase) * 1.6;
+      });
+      if (ballMesh) {
+        ballMesh.position.x = Math.sin(t * 1.1) * 22;
+        ballMesh.position.z = Math.sin(t * 2.2) * 11;
+        ballMesh.position.y = 0.34 + Math.abs(Math.sin(t * 3.8)) * 0.75;
+      }
+    }
+
+    // Drone show animado sobre el estadio en Concierto
+    if (droneInst) {
+      for (let di = 0; di < droneCount; di++) {
+        const ring = di < 48 ? 0 : 1;
+        const idx = ring === 0 ? di : di - 48;
+        const totalInRing = 48;
+        const ang = (idx / totalInRing) * Math.PI * 2 + t * (ring === 0 ? 0.35 : -0.24);
+        const rad = ring === 0 ? (34 + Math.sin(t * 1.2 + idx * 0.5) * 4) : (52 + Math.cos(t * 0.9 + idx * 0.4) * 5);
+        const y = (ring === 0 ? 64 : 74) + Math.sin(t * 2.0 + idx * 0.35) * 3.2;
+        dummy.position.set(Math.cos(ang) * rad * 1.25, y, Math.sin(ang) * rad * 0.85);
+        dummy.rotation.set(0, 0, 0);
+        const sc = 0.8 + 0.35 * Math.sin(t * 3.5 + di);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        droneInst.setMatrixAt(di, dummy.matrix);
+      }
+      droneInst.instanceMatrix.needsUpdate = true;
+    }
+
     adRibbonTex.offset.x = (t * 0.06) % 1;
 
-    // Videomarcador 360° actualizado a ~8 FPS
     if (t - lastBoardUpdate > 0.12) {
       updateScoreboardCanvas(t);
       boardTex.offset.x = (t * 0.04) % 1;
       lastBoardUpdate = t;
     }
 
-    // Onda cromática sutil en tiras LED perimetrales
     const hueShift = (CONFIG.scenario === C.SCENARIO_CONCERT)
       ? (0.82 + Math.sin(t * 0.8) * 0.14)
       : (CONFIG.scenario === C.SCENARIO_ENGINEERING ? 0.77 : 0.58 + Math.sin(t * 0.45) * 0.04);
@@ -2179,26 +2585,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       m.color.setHSL((hueShift + idx * 0.03) % 1.0, sat, lightVal);
     });
 
-    // Banderines de córner ondeando ligeramente
-    cornerFlags.forEach(cf => {
-      cf.pennant.rotation.y = Math.sin(t * 4.5 + cf.phase) * 0.25;
-    });
+    cornerFlags.forEach(cf => { cf.pennant.rotation.y = Math.sin(t * 4.5 + cf.phase) * 0.25; });
+    if (crowdMesh) crowdMesh.position.y = Math.sin(t * 2.1) * 0.14;
+    if (concertCrowdInst) concertCrowdInst.position.y = Math.abs(Math.sin(t * 3.6)) * 0.28;
 
-    // Oleada muy sutil en la afición de las gradas
-    if (crowdMesh) {
-      crowdMesh.position.y = Math.sin(t * 2.1) * 0.14;
-    }
-    if (concertCrowdInst) {
-      concertCrowdInst.position.y = Math.abs(Math.sin(t * 3.6)) * 0.28;
-    }
-
-    // Haces volumétricos del escenario de concierto
     concertBeams.forEach(b => {
       b.mesh.rotation.x = Math.sin(t * 0.9 + b.phase) * 0.22;
       b.mesh.rotation.z = -0.58 + Math.cos(t * 0.7 + b.phase) * 0.14;
     });
 
-    // Pulso luminoso en barras UV activas del hipogeo
     trayUvMaterials.forEach((entry, idx) => {
       if (entry.active) {
         const pulse = 0.82 + 0.18 * Math.sin(t * 2.2 + idx * 0.7);
@@ -2206,13 +2601,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     });
 
+    updateAnnotations();
     renderer.render(scene, camera);
   }
   animate();
 
-  // -----------------------------------------------------------------------
-  // Redimensionado automático
-  // -----------------------------------------------------------------------
   function handleResize() {
     const w = Math.max(320, root.clientWidth || window.innerWidth || 960);
     const h = Math.max(320, root.clientHeight || window.innerHeight || 640);
