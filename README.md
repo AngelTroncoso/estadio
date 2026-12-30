@@ -26,10 +26,10 @@ Aplicación web interactiva en **Streamlit** y **Three.js** para explorar el nue
 
 ```text
 estadio/
-├── app.py              # Interfaz Streamlit, controles laterales, KPIs y panel de telemetría
-├── stadium_3d.py       # Escena 3D Three.js autocontenida y cálculo de estados de las 6 bandejas
+├── app.py              # Command Center Streamlit: controles, KPIs, SVG, tabs energéticas y exportación CSV/JSON
+├── stadium_3d.py       # Escena 3D Three.js autocontenida, analítica espacial, PBR/ACES e hipogeo de 6 bandejas
 ├── requirements.txt    # Dependencia mínima (streamlit)
-└── README.md           # Documentación y guía de despliegue
+└── README.md           # Documentación, historial de mejoras y guía de despliegue
 ```
 
 ## Controles y telemetría
@@ -44,16 +44,27 @@ Desde la barra lateral de `app.py` puedes ajustar en tiempo real:
   - *Progreso del hipogeo* (`0%` – `100%`).
   - *Apertura del techo retráctil* (`0%` – `100%`).
   - *Opacidad de la fachada / corte transversal* (`0%` – `100%`).
+- **Gemelo Digital y Analítica 3D:**
+  - *Capa de analítica espacial 3D:* `Ninguno`, `Mapa de calor (xG / Presión)`, `Red de pases táctica` y `Mapa térmico UV (Hipogeo)`.
+  - *Mostrar etiquetas / cotas 3D:* proyecta etiquetas sobre los hitos del estadio (`Y = 0 m`, `Hipogeo N1–N6`, cerchas, videomarcador 360° y escenario).
 - **Iluminación:** `Día`, `Atardecer` y `Noche`.
 - **Presets de cámara:** `Aérea`, `A ras de césped`, `Corte del hipogeo (6 niveles)` y `Cenital`.
-- **Restablecer vista:** botón en la barra lateral para volver al estado recomendado del escenario activo.
-- **Controles en vivo en el visor 3D (HUD):** botones compactos para **Auto-órbita / Tour**, **Animar hipogeo (Play/Pause)** en tiempo real sin recargar Streamlit y **Reiniciar cámara**.
+- **Restablecer vista:** botón `↺ Restablecer vista del escenario` en la barra lateral para volver al estado recomendado del escenario activo.
+- **Controles en vivo en el visor 3D (HUD):** contador **FPS** real, progreso instantáneo del hipogeo, mini-indicador de las 6 bandejas (`B1`–`B6`) y botones compactos para **Auto-órbita**, **Animar hipogeo (Play/Pause)** sin recargar Streamlit, **`⌖ Cotas 3D`** y **Reiniciar cámara**.
 
-Debajo del visor 3D se muestra el **panel de telemetría en vivo** junto con un **diagrama interactivo de corte transversal SVG en tiempo real** sincronizado con las bandejas `Bandeja 1` a `Bandeja 6`, que incluye:
+Debajo del visor 3D, el **Command Center** se organiza en 3 pestañas:
 
-- **Representación gráfica del foso (`N1`–`N6`):** losa de superficie (`Y = 0 m`), posición vertical real de cada bandeja (`-6.5 m` a `-27.5 m`) y estado de las luces UV.
-- **Estado codificado por color:** `EN SUPERFICIE` (verde), `EN TRÁNSITO` (ámbar) y `EN HIPOGEO` (violeta).
-- **Progreso individual** (`%`), **profundidad** bajo el terreno de juego (en metros) y **estado de iluminación UV** (`UV ON` / `UV OFF`).
+- **⚙️ Operación del Hipogeo:** diagrama interactivo de corte transversal **SVG** en tiempo real (`Y = 0 m`, niveles `N1`–`N6` de `-6.5 m` a `-27.5 m`, halos UV y tooltips) + las 6 tarjetas de bandejas (`EN SUPERFICIE` verde, `EN TRÁNSITO` ámbar, `EN HIPOGEO` violeta, `%` individual, profundidad en metros y `UV ON` / `UV OFF`).
+- **📊 Energía y Ciclo (Telemetría):** potencia instantánea estimada (kW) desglosada por subsistema (*Hidráulica*, *UV*, *HVAC* y *Estadio/LEDs*), tiempo restante de ciclo, eficiencia energética, **curva SVG** de potencia (`kW vs. Progreso 0%–100%`) con marcador actual y **barras SVG** de carga por nivel `N1`–`N6`.
+- **🏟️ Comparativa y Exportación:** tabla ejecutiva comparando `Fútbol`, `Concierto` e `Ingeniería` y botones de descarga directa en **CSV** y **JSON** con la telemetría actual de las 6 bandejas y métricas energéticas.
+
+## Historial de mejoras
+
+| Commit | Hito | Resumen |
+| :--- | :--- | :--- |
+| `4246679` | **v1.0 Base** | Escena 3D Three.js + OrbitControls, hipogeo de 6 bandejas, techo retráctil, videomarcador 360° y telemetría en Streamlit. |
+| `c97a443` | **v2.0 Realismo 3D** | Entorno urbano (Paseo de la Castellana), reflejos metálicos equirectangulares, afición animada, redes/banderines FIFA, concierto con FOH/pulseras LED, hipogeo con cilindros/HVAC/pasarelas, controles HUD en vivo y corte transversal SVG. |
+| `c0b9cea` | **v3.0 Digital Twin 2026** | Overlays de analítica espacial 3D (xG, pases, térmico UV), ACES Filmic + cielo estrellado + partículas, FPS y cotas 3D en el HUD, 22 jugadores/balón y show de 96 drones, PBR avanzado + glow sprites, pestañas energéticas SVG y exportación CSV/JSON. |
 
 ## Ejecución local
 
