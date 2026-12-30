@@ -991,6 +991,64 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     return tex;
   }
 
+  function makeParkingLotTexture() {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 512;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = CONFIG.lighting === C.LIGHTING_DAY ? "#434c59" : "#1f2633";
+    ctx.fillRect(0, 0, 512, 512);
+    // Ruido asfáltico sutil
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = rand() > 0.5 ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.08)";
+      ctx.fillRect(rand() * 512, rand() * 512, 2, 2);
+    }
+    // Dos filas de plazas de estacionamiento con carril central
+    ctx.strokeStyle = "rgba(241, 245, 249, 0.85)";
+    ctx.lineWidth = 4;
+    const bayH = 148;
+    for (let bx = 24; bx <= 488; bx += 46.4) {
+      ctx.beginPath(); ctx.moveTo(bx, 18); ctx.lineTo(bx, 18 + bayH); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(bx, 512 - 18 - bayH); ctx.lineTo(bx, 512 - 18); ctx.stroke();
+    }
+    // Plazas PMR (movilidad reducida) en azul
+    ctx.fillStyle = "rgba(2, 132, 199, 0.72)";
+    ctx.fillRect(28, 22, 38, bayH - 8);
+    ctx.fillRect(74, 22, 38, bayH - 8);
+    // Línea de borde de carril central y flechas
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.65)";
+    ctx.setLineDash([18, 16]);
+    ctx.beginPath(); ctx.moveTo(20, 256); ctx.lineTo(492, 256); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "rgba(241, 245, 249, 0.58)";
+    [130, 380].forEach(ax => {
+      ctx.beginPath();
+      ctx.moveTo(ax, 256); ctx.lineTo(ax - 22, 242); ctx.lineTo(ax - 22, 270);
+      ctx.closePath(); ctx.fill();
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeShopSignTexture(label, bgHex, accentHex) {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 96;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 512, 96);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, 0, 512, 8);
+    ctx.fillRect(0, 88, 512, 8);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 40px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 256, 50);
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
   function makeBuildingFacadeTexture(mode) {
     const c = document.createElement("canvas");
     c.width = 256; c.height = 512;
@@ -1558,6 +1616,285 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     bm.position.set(bp[0], bp[3] / 2 - 0.5, bp[1]);
     scene.add(bm);
   });
+
+  // -----------------------------------------------------------------------
+  // ENTORNO VIVO REAL: Parkings con autos/autobuses, locales y peatones
+  // (Todo ubicado en laterales/trasera para no tapar el corte del hipogeo)
+  // -----------------------------------------------------------------------
+  const parkTex = makeParkingLotTexture();
+  const parkMat = new THREE.MeshStandardMaterial({
+    map: parkTex, roughness: 0.9, metalness: 0.05
+  });
+  const lotConfigs = [
+    { x: 158, z: -26, w: 46, d: 88, ry: Math.PI / 2 },  // Lateral Este
+    { x: -18, z: -136, w: 96, d: 40, ry: 0 }             // Zona Norte/Trasera
+  ];
+  const carSpots = [];
+  lotConfigs.forEach(lot => {
+    const asphalt = new THREE.Mesh(new THREE.PlaneGeometry(lot.w, lot.d), parkMat);
+    asphalt.rotation.x = -Math.PI / 2;
+    asphalt.rotation.z = lot.ry;
+    asphalt.position.set(lot.x, -0.22, lot.z);
+    asphalt.receiveShadow = true;
+    scene.add(asphalt);
+
+    // Caseta y barrera de control de acceso
+    const boothX = lot.ry === 0 ? lot.x - lot.w / 2 + 3.5 : lot.x - 19;
+    const boothZ = lot.ry === 0 ? lot.z + 2.5 : lot.z + lot.d / 2 - 4;
+    const booth = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 3.0, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+    );
+    booth.position.set(boothX, 1.3, boothZ);
+    scene.add(booth);
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(6.5, 0.22, 0.22),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+    );
+    bar.position.set(boothX + 4.2, 1.4, boothZ);
+    scene.add(bar);
+
+    // Coordenadas ordenadas de autos en dos filas
+    const isRot = lot.ry !== 0;
+    const rows = [-1, 1];
+    const countAlong = 11;
+    for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+      for (let k = 0; k < countAlong; k++) {
+        if (rand() < 0.12) continue; // algunas plazas libres realistas
+        const offAlong = -0.41 + (k / (countAlong - 1)) * 0.82;
+        if (isRot) {
+          carSpots.push({
+            x: lot.x + rows[rIdx] * 13.5,
+            z: lot.z + offAlong * lot.d,
+            ry: rows[rIdx] < 0 ? 0 : Math.PI
+          });
+        } else {
+          carSpots.push({
+            x: lot.x + offAlong * lot.w,
+            z: lot.z + rows[rIdx] * 11.8,
+            ry: rows[rIdx] < 0 ? Math.PI / 2 : -Math.PI / 2
+          });
+        }
+      }
+    }
+  });
+
+  // Flota de autos estilizados en THREE.InstancedMesh (~75–85 vehículos)
+  const carCount = carSpots.length;
+  if (carCount > 0) {
+    const carBodyInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(4.4, 1.05, 2.0),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.6, roughness: 0.35 }),
+      carCount
+    );
+    const carCabinInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.35, 0.85, 1.75),
+      new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.7, roughness: 0.2 }),
+      carCount
+    );
+    const carHeadInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.18, 0.25, 1.55),
+      new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0xe2e8f0 : 0xfef08a }),
+      carCount
+    );
+    const carTailInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.18, 0.24, 1.55),
+      new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0x991b1b : 0xef4444 }),
+      carCount
+    );
+    const carColors = [
+      new THREE.Color(0xf8fafc), new THREE.Color(0x1f2937), new THREE.Color(0x3b82f6),
+      new THREE.Color(0x94a3b8), new THREE.Color(0xdc2626), new THREE.Color(0x475569),
+      new THREE.Color(0x0f172a), new THREE.Color(0xca8a04)
+    ];
+    carSpots.forEach((sp, i) => {
+      dummy.position.set(sp.x, 0.45, sp.z);
+      dummy.rotation.set(0, sp.ry, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      carBodyInst.setMatrixAt(i, dummy.matrix);
+      carBodyInst.setColorAt(i, carColors[i % carColors.length]);
+
+      dummy.position.set(sp.x - Math.cos(sp.ry) * 0.25, 1.3, sp.z + Math.sin(sp.ry) * 0.25);
+      dummy.updateMatrix();
+      carCabinInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(sp.x + Math.cos(sp.ry) * 2.22, 0.48, sp.z - Math.sin(sp.ry) * 2.22);
+      dummy.updateMatrix();
+      carHeadInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(sp.x - Math.cos(sp.ry) * 2.22, 0.48, sp.z + Math.sin(sp.ry) * 2.22);
+      dummy.updateMatrix();
+      carTailInst.setMatrixAt(i, dummy.matrix);
+    });
+    carBodyInst.instanceMatrix.needsUpdate = true;
+    if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
+    carCabinInst.instanceMatrix.needsUpdate = true;
+    carHeadInst.instanceMatrix.needsUpdate = true;
+    carTailInst.instanceMatrix.needsUpdate = true;
+    scene.add(carBodyInst, carCabinInst, carHeadInst, carTailInst);
+  }
+
+  // Autobuses de equipos / tour cerca del acceso principal (Castellana)
+  [
+    { x: -120, z: -62, color: 0xf8fafc, stripe: 0xfbbf24 },
+    { x: -120, z: -84, color: 0x1e3a8a, stripe: 0x38bdf8 },
+    { x:  142, z:  42, color: 0xe2e8f0, stripe: 0x1d4ed8 }
+  ].forEach(bs => {
+    const bus = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 3.6, 12.2),
+      new THREE.MeshStandardMaterial({ color: bs.color, metalness: 0.45, roughness: 0.38 })
+    );
+    body.position.y = 1.85;
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(3.28, 0.5, 11.8),
+      new THREE.MeshBasicMaterial({ color: bs.stripe })
+    );
+    stripe.position.y = 1.35;
+    const win = new THREE.Mesh(
+      new THREE.BoxGeometry(3.26, 1.25, 10.6),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.85, roughness: 0.15 })
+    );
+    win.position.y = 2.65;
+    bus.add(body, stripe, win);
+    bus.position.set(bs.x, 0, bs.z);
+    scene.add(bus);
+  });
+
+  // Locales comerciales, tiendas y kioscos en la explanada perimetral
+  const shops = [
+    { name: "TIENDA OFICIAL", x: -108, z: -56, w: 18, d: 8, ry: Math.PI / 2, bg: "#0f2c66", acc: "#fbbf24", umbrellas: false },
+    { name: "TAQUILLAS",      x: -108, z:  54, w: 16, d: 7, ry: Math.PI / 2, bg: "#1e293b", acc: "#38bdf8", umbrellas: false },
+    { name: "FOOD MARKET",    x:   56, z: -96, w: 20, d: 8, ry: 0,           bg: "#7c2d12", acc: "#f59e0b", umbrellas: true },
+    { name: "CAFÉ BERNABÉU",  x:  -52, z: -96, w: 16, d: 8, ry: 0,           bg: "#14532d", acc: "#fde047", umbrellas: true },
+    { name: "MERCHANDISING",  x:  114, z: -52, w: 16, d: 7, ry: -Math.PI / 2, bg: "#4c1d95", acc: "#e879f9", umbrellas: false }
+  ];
+  const shopWallMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.35 });
+  const glassGlowMat = new THREE.MeshBasicMaterial({
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0xcbe3f7 : 0xfde68a,
+    transparent: true, opacity: CONFIG.lighting === C.LIGHTING_DAY ? 0.65 : 0.78
+  });
+  const awningMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+  const umbrellaMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 });
+
+  shops.forEach(sh => {
+    const sg = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(sh.w, 5.2, sh.d), shopWallMat);
+    body.position.y = 2.6;
+    body.castShadow = true; body.receiveShadow = true;
+    sg.add(body);
+
+    const win = new THREE.Mesh(new THREE.PlaneGeometry(sh.w - 2.2, 2.8), glassGlowMat);
+    win.position.set(0, 2.0, sh.d / 2 + 0.06);
+    sg.add(win);
+
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(sh.w + 0.6, 0.35, 2.8), awningMat);
+    awning.position.set(0, 3.65, sh.d / 2 + 1.1);
+    awning.rotation.x = 0.22;
+    sg.add(awning);
+
+    const signMat = new THREE.MeshBasicMaterial({ map: makeShopSignTexture(sh.name, sh.bg, sh.acc) });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(sh.w - 1.2, 1.55), signMat);
+    sign.position.set(0, 4.75, sh.d / 2 + 0.08);
+    sg.add(sign);
+
+    if (sh.umbrellas) {
+      [-5.5, 0, 5.5].forEach(ux => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.8, 6), poleMat);
+        pole.position.set(ux, 1.4, sh.d / 2 + 5.2);
+        const top = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.85, 8), umbrellaMat);
+        top.position.set(ux, 2.85, sh.d / 2 + 5.2);
+        sg.add(pole, top);
+      });
+    }
+
+    sg.position.set(sh.x, -0.25, sh.z);
+    sg.rotation.y = sh.ry;
+    scene.add(sg);
+  });
+
+  // Público y peatones animados en la plaza exterior (THREE.InstancedMesh)
+  const pedData = [];
+  const targetPeds = isCutaway ? 150 : 220;
+  for (let i = 0; i < targetPeds; i++) {
+    let px = 0, pz = 0, isWalker = false, axis = 0, span = 0, speed = 0;
+    if (i < 95) {
+      // Caminando por el Paseo de la Castellana y aceras perimetrales
+      isWalker = true;
+      axis = i % 2;
+      if (axis === 0) {
+        px = -128 + (rand() - 0.5) * 8;
+        pz = -125 + rand() * 250;
+        span = 36 + rand() * 28;
+      } else {
+        px = -95 + rand() * 190;
+        pz = -92 + (rand() - 0.5) * 10;
+        span = 26 + rand() * 24;
+      }
+      speed = (rand() > 0.5 ? 1 : -1) * (2.2 + rand() * 2.4);
+    } else if (i < 165) {
+      // Agrupados frente a las tiendas, kioscos y terrazas
+      const sh = shops[i % shops.length];
+      const ang = rand() * Math.PI * 2;
+      const rad = 5.5 + rand() * 8.5;
+      px = sh.x + Math.cos(ang) * rad;
+      pz = sh.z + Math.sin(ang) * rad;
+      isWalker = false;
+    } else {
+      // Flujo alrededor de las puertas del estadio (respetando el hueco frontal)
+      const u = rand();
+      const ang = isCutaway ? (Math.PI + u * Math.PI) : (u * Math.PI * 2);
+      const rx = 101 + rand() * 12;
+      const rz = 78 + rand() * 11;
+      px = rx * Math.cos(ang);
+      pz = rz * Math.sin(ang);
+      isWalker = false;
+    }
+    if (isCutaway && pz > 34 && Math.abs(px) < 92) continue;
+    pedData.push({
+      bx: px, bz: pz, isWalker: isWalker, axis: axis,
+      span: span, speed: speed, phase: rand() * Math.PI * 2,
+      scale: 0.88 + rand() * 0.24
+    });
+  }
+
+  const pedCount = pedData.length;
+  let pedBodyInst = null;
+  let pedHeadInst = null;
+  if (pedCount > 0) {
+    pedBodyInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.32, 0.36, 1.32, 6),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 }),
+      pedCount
+    );
+    pedHeadInst = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.24, 6, 6),
+      new THREE.MeshStandardMaterial({ color: 0xe5b899, roughness: 0.75 }),
+      pedCount
+    );
+    const pedPalette = [
+      new THREE.Color(0xf8fafc), new THREE.Color(0x1d4ed8), new THREE.Color(0x0f172a),
+      new THREE.Color(0xe11d48), new THREE.Color(0xfbbf24), new THREE.Color(0x64748b),
+      new THREE.Color(0x0ea5e9), new THREE.Color(0xdbeafe)
+    ];
+    pedData.forEach((pd, i) => {
+      dummy.position.set(pd.bx, 0.65 * pd.scale, pd.bz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(pd.scale, pd.scale, pd.scale);
+      dummy.updateMatrix();
+      pedBodyInst.setMatrixAt(i, dummy.matrix);
+      pedBodyInst.setColorAt(i, pedPalette[i % pedPalette.length]);
+
+      dummy.position.set(pd.bx, 1.54 * pd.scale, pd.bz);
+      dummy.updateMatrix();
+      pedHeadInst.setMatrixAt(i, dummy.matrix);
+    });
+    pedBodyInst.instanceMatrix.needsUpdate = true;
+    if (pedBodyInst.instanceColor) pedBodyInst.instanceColor.needsUpdate = true;
+    pedHeadInst.instanceMatrix.needsUpdate = true;
+    scene.add(pedBodyInst, pedHeadInst);
+  }
 
   // -----------------------------------------------------------------------
   // BÓVEDA SUBTERRÁNEA DEL HIPOGEO ULTRADETALLADA
@@ -2530,6 +2867,33 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (liveHypoPct >= 100.0) { liveHypoPct = 100.0; hypoDirection = -1; }
       if (liveHypoPct <= 0.0) { liveHypoPct = 0.0; hypoDirection = 1; }
       applyHypogeumProgress(liveHypoPct);
+    }
+
+    // Oleada de público exterior y peatones caminando (InstancedMesh)
+    if (pedBodyInst && pedHeadInst) {
+      for (let i = 0; i < pedCount; i++) {
+        const pd = pedData[i];
+        let x = pd.bx, z = pd.bz, bob = 0;
+        if (pd.isWalker) {
+          const offset = Math.sin(t * 0.22 + pd.phase) * pd.span;
+          if (pd.axis === 0) z += offset;
+          else x += offset;
+          bob = Math.abs(Math.sin(t * 5.2 + pd.phase)) * 0.14;
+        } else {
+          bob = Math.sin(t * 2.2 + pd.phase) * 0.05;
+        }
+        dummy.position.set(x, 0.65 * pd.scale + bob, z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(pd.scale, pd.scale, pd.scale);
+        dummy.updateMatrix();
+        pedBodyInst.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(x, 1.54 * pd.scale + bob, z);
+        dummy.updateMatrix();
+        pedHeadInst.setMatrixAt(i, dummy.matrix);
+      }
+      pedBodyInst.instanceMatrix.needsUpdate = true;
+      pedHeadInst.instanceMatrix.needsUpdate = true;
     }
 
     // Deriva sutil de partículas atmosféricas

@@ -6,6 +6,7 @@ Aplicación web interactiva en **Streamlit** y **Three.js** para explorar el nue
 
 - **Motor 3D interactivo (Three.js + OrbitControls):** navegación fluida (orbitar, zoom y paneo) directamente en el navegador dentro de un contenedor autocontenido sin servidores locales adicionales ni archivos de textura externos, con **controles en vivo integrados en el HUD** (Auto-órbita, Play/Pause del hipogeo y Reiniciar cámara).
 - **Entorno urbano del Paseo de la Castellana:** arbolado perimetral en `InstancedMesh`, farolas y bolardos con halos nocturnos, accesos de la plaza y silueta urbana en el horizonte respetando el corte transversal del hipogeo.
+- **Entorno vivo real (plaza exterior):** estacionamientos en superficie con plazas pintadas, flota de autos y autobuses (`InstancedMesh`) con casetas/barreras de control, locales comerciales y kioscos con escaparates iluminados y letreros (*Tienda Oficial*, *Taquillas*, *Food Market*, *Café Bernabéu*, *Merchandising*), además de cientos de peatones y aficionados animados caminando por la plaza y haciendo fila en los accesos (`InstancedMesh`).
 - **Realismo metálico y fachada envolvente:** cubierta retráctil móvil y lamas metálicas exteriores optimizadas con `InstancedMesh` con reflejos procedurales equirectangulares (`CanvasTexture`) calibrados para Día, Atardecer y Noche, además de corte transversal mediante opacidad.
 - **Graderío vivo y detalle FIFA / Concierto:** afición procedural animada (`InstancedMesh`), banquillos técnicos, túnel de vestuarios, vallas LED perimetrales dinámicas, redes de portería translúcidas y banderines de córner. En modo Concierto se añaden torre FOH, pantallas LED laterales y público en pista con pulseras LED luminosas.
 - **Hipogeo mecánico ultradetallado (6 niveles):** descenso y apilamiento secuencial de las 6 bandejas de césped con cilindros hidráulicos telescópicos cromados, vigas de celosía, conductos HVAC, pasarelas de mantenimiento amarillas con barandillas, tuberías de riego/drenaje, luces LED UV violeta/magenta y balizas LED de estado por nivel (`N1`–`N6`).
@@ -21,6 +22,15 @@ Aplicación web interactiva en **Streamlit** y **Three.js** para explorar el nue
 5. **Materiales PBR avanzados y halos luminosos:** mapas procedurales `bumpMap` y `roughnessMap` en hormigón, lamas metálicas y franjas de césped, junto con sprites de halo suave (`AdditiveBlending`) en reflectores y videomarcador 360°.
 6. **Command Center y pestañas de analítica energética:** nueva organización por pestañas (*Operación del Hipogeo*, *Energía y Ciclo* y *Comparativa y Exportación*) con potencia instantánea estimada (kW) desglosada por subsistema, curva SVG `kW vs. Progreso 0%–100%`, barras de carga por nivel `N1`–`N6` y tabla comparativa de escenarios.
 7. **Exportación de telemetría instantánea:** botones de descarga directa en **CSV** y **JSON** con el estado actual de las 6 bandejas y las métricas energéticas.
+
+## Historial de mejoras
+
+| Ronda | Mejora principal | Resumen |
+| :--- | :--- | :--- |
+| Base | Visor 3D + Hipogeo 6 niveles | Escena Three.js autocontenida, techo retráctil, videomarcador 360°, 6 bandejas UV y app Streamlit. |
+| Urban & PBR | Entorno urbano + SVG en vivo | Paseo de la Castellana, reflejos equirectangulares, afición animada, detalles FIFA/Concierto, hipogeo detallado, controles HUD y diagrama SVG. |
+| Digital Twin 2026 | Analítica 3D y Command Center | Overlays espaciales (xG, pases, UV), ACES Filmic, sky dome, cotas 3D, drones/jugadores, pestañas de energía kW y exportación CSV/JSON. |
+| Entorno vivo real | Parking, locales y peatones | Estacionamientos en superficie con autos y autobuses (`InstancedMesh`), locales y kioscos (*Tienda Oficial*, *Taquillas*, *Food Market*, *Café Bernabéu*, *Merchandising*) y público caminando en la plaza exterior. |
 
 ## Estructura del proyecto
 
