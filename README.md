@@ -75,6 +75,8 @@ Debajo del visor 3D, el **Command Center** se organiza en 3 pestañas:
 | `4246679` | **v1.0 Base** | Escena 3D Three.js + OrbitControls, hipogeo de 6 bandejas, techo retráctil, videomarcador 360° y telemetría en Streamlit. |
 | `c97a443` | **v2.0 Realismo 3D** | Entorno urbano (Paseo de la Castellana), reflejos metálicos equirectangulares, afición animada, redes/banderines FIFA, concierto con FOH/pulseras LED, hipogeo con cilindros/HVAC/pasarelas, controles HUD en vivo y corte transversal SVG. |
 | `c0b9cea` | **v3.0 Digital Twin 2026** | Overlays de analítica espacial 3D (xG, pases, térmico UV), ACES Filmic + cielo estrellado + partículas, FPS y cotas 3D en el HUD, 22 jugadores/balón y show de 96 drones, PBR avanzado + glow sprites, pestañas energéticas SVG y exportación CSV/JSON. |
+| `a3b2c91` | **v3.1 Entorno vivo real** | Estacionamientos exteriores en superficie con autos y autobuses (`InstancedMesh`), 5 locales/kioscos con letreros (`Tienda Oficial`, `Taquillas`, `Food Market`, `Café Bernabéu`, `Merchandising`) y ~220 peatones/aficionados animados en la plaza. |
+| `599e9f1` | **v3.2 Ajuste UI Cloud** | Ajuste de `padding-top` (`4.25rem`) en `.block-container` y `div[data-testid="stMainBlockContainer"]` más contraste del borde de `stHeader` para que la barra superior de Streamlit Cloud no oculte el banner ni los KPIs. |
 
 ## Ejecución local
 
