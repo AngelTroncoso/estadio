@@ -4,12 +4,41 @@ from __future__ import annotations
 
 import csv
 import html
+import importlib
 import io
 import json
 from typing import Any
 
 import streamlit as st
 import streamlit.components.v1 as components
+
+import stadium_3d as _stadium_3d
+
+# En recargas en caliente de Streamlit Cloud, sys.modules puede retener una
+# versión anterior de stadium_3d sin las constantes nuevas (p. ej. CAMERA_CITY).
+_REQUIRED_STADIUM_EXPORTS = (
+    "ANALYTICS_OVERLAYS",
+    "CAMERA_AERIAL",
+    "CAMERA_CITY",
+    "CAMERA_HYPOGEUM",
+    "CAMERA_PITCH",
+    "CAMERA_TOP",
+    "LIGHTING_DAY",
+    "LIGHTING_NIGHT",
+    "LIGHTING_SUNSET",
+    "OVERLAY_HEATMAP",
+    "OVERLAY_NONE",
+    "OVERLAY_PASSING",
+    "OVERLAY_UV",
+    "SCENARIO_CONCERT",
+    "SCENARIO_ENGINEERING",
+    "SCENARIO_FOOTBALL",
+    "build_stadium_html",
+    "compute_tray_states",
+)
+if any(not hasattr(_stadium_3d, _name) for _name in _REQUIRED_STADIUM_EXPORTS):
+    importlib.invalidate_caches()
+    _stadium_3d = importlib.reload(_stadium_3d)
 
 from stadium_3d import (
     ANALYTICS_OVERLAYS,
