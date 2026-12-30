@@ -471,6 +471,40 @@ div[data-testid="stCustomComponentV1"] {
   transform: translateY(-1px);
 }
 
+.section-svg-wrap {
+  margin-bottom: 0.78rem;
+  padding: 0.56rem 0.68rem 0.46rem 0.68rem;
+  border-radius: 11px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: linear-gradient(180deg, rgba(6, 10, 19, 0.92) 0%, rgba(11, 17, 32, 0.86) 100%);
+}
+
+.section-svg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.36rem;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.section-svg-title {
+  font-weight: 700;
+  color: var(--silver);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-size: 0.67rem;
+}
+
+.section-svg-wrap svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 225px;
+}
+
 .tray-top {
   display: flex;
   align-items: center;
@@ -690,13 +724,26 @@ def _render_sidebar() -> tuple[str, int, int, int, str, str, int]:
                 )
             )
 
+        st.button(
+            "↺ Restablecer vista del escenario",
+            key="reset_scenario_btn",
+            use_container_width=True,
+            type="secondary",
+            on_click=_on_scenario_change,
+            help="Vuelve a los valores recomendados del escenario activo.",
+        )
+
         st.markdown(
             """
 <div class="sb-hint">
   <strong>Controles de cámara 3D</strong><br/>
   • Arrastrar izq.: Orbitar vista<br/>
   • Rueda: Acercar / alejar<br/>
-  • Arrastrar der.: Desplazar (Pan)
+  • Arrastrar der.: Desplazar (Pan)<br/><br/>
+  <strong>Botones integrados en el visor</strong><br/>
+  • <strong>Auto-órbita</strong>: Tour suave 360°<br/>
+  • <strong>Play / Pause</strong>: Anima hipogeo 0–100%<br/>
+  • <strong>Reiniciar</strong>: Vuelve al preset activo
 </div>
             """,
             unsafe_allow_html=True,
@@ -768,9 +815,182 @@ def _render_header(
     st.markdown(header_html, unsafe_allow_html=True)
 
 
-def _render_telemetry_panel(trays: list[dict[str, Any]], counts: dict[str, int]) -> None:
-    """Muestra las 6 bandejas del hipogeo con estado, barra de progreso, profundidad y UV."""
+def _build_cross_section_svg(
+    trays: list[dict[str, Any]],
+    scenario: str,
+    hypogeum_progress: int,
+) -> str:
+    """Genera el diagrama SVG de corte transversal en vivo del hipogeo (6 niveles)."""
+    surface_y = 48.0
+    max_depth = 29.5
+    vault_h = 158.0
+
+    def depth_to_y(depth_m: float) -> float:
+        clamped = max(-max_depth, min(0.0, float(depth_m)))
+        return surface_y + (-clamped / max_depth) * vault_h
+
+    vault_left = 76.0
+    vault_right = 844.0
+    vault_w = vault_right - vault_left
+    vault_bottom = surface_y + vault_h
+
+    # Guías horizontales N6 (arriba) a N1 (abajo) sincronizadas con stadium_3d.py
+    levels = [
+        ("N6", -6.5),
+        ("N5", -10.7),
+        ("N4", -14.9),
+        ("N3", -19.1),
+        ("N2", -23.3),
+        ("N1", -27.5),
+    ]
+    level_lines_parts: list[str] = []
+    for label, depth in levels:
+        ly = depth_to_y(depth)
+        level_lines_parts.append(
+            f'<line x1="{vault_left:.1f}" y1="{ly:.1f}" x2="{vault_right:.1f}" y2="{ly:.1f}" '
+            f'stroke="rgba(148,163,184,0.18)" stroke-width="1" stroke-dasharray="4 4"/>'
+            f'<text x="{vault_right + 8:.1f}" y="{ly + 3.5:.1f}" fill="#94a3b8" '
+            f'font-size="9.5" font-family="ui-sans-serif,system-ui,sans-serif" font-weight="600">'
+            f'{label} · {depth:.1f}m</text>'
+        )
+
+    # Elemento superior sobre la losa Y=0 m según el escenario activo
+    if scenario == SCENARIO_CONCERT:
+        surface_scene = (
+            '<polygon points="150,48 215,10 280,48" fill="url(#concertBeam)" opacity="0.55"/>'
+            '<polygon points="210,48 265,8 320,48" fill="url(#concertBeam)" opacity="0.45"/>'
+            '<rect x="136" y="25" width="96" height="23" rx="2" fill="#1e1b4b" stroke="#c084fc" stroke-width="1.2"/>'
+            '<rect x="148" y="29" width="72" height="12" rx="1.5" fill="#d946ef" opacity="0.65"/>'
+            '<rect x="232" y="42" width="128" height="6" rx="1" fill="#334155" stroke="#a855f7" stroke-width="0.9"/>'
+            '<text x="460" y="22" text-anchor="middle" fill="#e879f9" font-size="10" '
+            'font-family="ui-sans-serif,system-ui,sans-serif" font-weight="700" letter-spacing="0.08em">'
+            'LOSA DE CONCIERTOS ACTIVA · ESCENARIO Y PASARELA</text>'
+        )
+    else:
+        surface_scene = (
+            '<rect x="92" y="34" width="10" height="14" fill="none" stroke="#cbd5e1" stroke-width="1.1" opacity="0.8"/>'
+            '<rect x="818" y="34" width="10" height="14" fill="none" stroke="#cbd5e1" stroke-width="1.1" opacity="0.8"/>'
+            '<line x1="460" y1="36" x2="460" y2="48" stroke="#cbd5e1" stroke-width="1.1" stroke-dasharray="2 2" opacity="0.7"/>'
+            '<text x="460" y="22" text-anchor="middle" fill="#cbd5e1" font-size="10" '
+            'font-family="ui-sans-serif,system-ui,sans-serif" font-weight="700" letter-spacing="0.08em">'
+            'TERRENO DE JUEGO FIFA · COTA 0,0 m</text>'
+        )
+
+    # Renderizar cada una de las 6 bandejas en su profundidad real
+    slot_w = vault_w / 6.0
+    tray_w = min(104.0, slot_w - 22.0)
+    tray_h = 10.5
+    trays_svg_parts: list[str] = []
+
+    for idx, tray in enumerate(trays):
+        name = html.escape(str(tray.get("name", f"Bandeja {idx + 1}")))
+        status = str(tray.get("status", "EN SUPERFICIE"))
+        status_esc = html.escape(status)
+        progress = max(0.0, min(100.0, float(tray.get("progress", 0.0))))
+        depth_m = float(tray.get("depth_m", 0.0))
+        uv_active = bool(tray.get("uv_active", False))
+
+        style = STATUS_STYLE.get(status, STATUS_STYLE["EN SUPERFICIE"])
+        accent = style["dot"]
+        text_color = style["text"]
+        cx = vault_left + slot_w * (idx + 0.5)
+        tx = cx - tray_w / 2.0
+        ty = depth_to_y(depth_m)
+        depth_label = "0.0m" if abs(depth_m) < 0.05 else f"{depth_m:.1f}m"
+
+        # Guía hidráulica vertical por columna
+        rail_left = cx - tray_w * 0.36
+        rail_right = cx + tray_w * 0.36
+        trays_svg_parts.append(
+            f'<line x1="{rail_left:.1f}" y1="{surface_y:.1f}" x2="{rail_left:.1f}" y2="{vault_bottom:.1f}" '
+            f'stroke="rgba(148,163,184,0.2)" stroke-width="1.3"/>'
+            f'<line x1="{rail_right:.1f}" y1="{surface_y:.1f}" x2="{rail_right:.1f}" y2="{vault_bottom:.1f}" '
+            f'stroke="rgba(148,163,184,0.2)" stroke-width="1.3"/>'
+        )
+
+        # Halo UV violeta/magenta si las luces de crecimiento están encendidas
+        if uv_active:
+            trays_svg_parts.append(
+                f'<rect x="{tx - 2:.1f}" y="{ty - 8.5:.1f}" width="{tray_w + 4:.1f}" height="8.5" '
+                f'rx="2" fill="url(#uvGlow)" opacity="0.88"/>'
+                f'<line x1="{tx + 8:.1f}" y1="{ty - 6.0:.1f}" x2="{tx + tray_w - 8:.1f}" y2="{ty - 6.0:.1f}" '
+                f'stroke="#f0abfc" stroke-width="1.6" stroke-linecap="round"/>'
+            )
+
+        # Rectángulo de la bandeja +tooltip interactivo <title>
+        tooltip = f"{name} · {status_esc} · Prof. {depth_label} · {progress:.0f}% · UV {'ON' if uv_active else 'OFF'}"
+        trays_svg_parts.append(
+            f'<g>'
+            f'<title>{tooltip}</title>'
+            f'<rect x="{tx:.1f}" y="{ty - tray_h / 2.0:.1f}" width="{tray_w:.1f}" height="{tray_h:.1f}" '
+            f'rx="2.5" fill="{style["bg"]}" stroke="{accent}" stroke-width="1.6"/>'
+            f'<rect x="{tx + 1.5:.1f}" y="{ty - tray_h / 2.0 + 1.0:.1f}" width="{tray_w - 3.0:.1f}" height="3.2" '
+            f'rx="1.2" fill="{accent}"/>'
+            f'<circle cx="{cx:.1f}" cy="{ty + 1.8:.1f}" r="1.4" fill="{text_color}"/>'
+            f'</g>'
+        )
+
+        # Etiqueta compacta por columna en la base del foso
+        trays_svg_parts.append(
+            f'<text x="{cx:.1f}" y="{vault_bottom + 15:.1f}" text-anchor="middle" fill="{text_color}" '
+            f'font-size="9.5" font-family="ui-sans-serif,system-ui,sans-serif" font-weight="700">'
+            f'B{idx + 1} · {depth_label}</text>'
+        )
+
+    svg_markup = (
+        '<svg viewBox="0 0 936 232" role="img" aria-label="Corte transversal en vivo del hipogeo de 6 bandejas">'
+        '<defs>'
+        '<linearGradient id="vaultBg" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#0b1224"/>'
+        '<stop offset="100%" stop-color="#060912"/>'
+        '</linearGradient>'
+        '<linearGradient id="uvGlow" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0%" stop-color="#d946ef" stop-opacity="0.72"/>'
+        '<stop offset="100%" stop-color="#9333ea" stop-opacity="0.06"/>'
+        '</linearGradient>'
+        '<linearGradient id="concertBeam" x1="0.5" y1="0" x2="0.5" y2="1">'
+        '<stop offset="0%" stop-color="#e879f9" stop-opacity="0.65"/>'
+        '<stop offset="100%" stop-color="#7c3aed" stop-opacity="0.0"/>'
+        '</linearGradient>'
+        '</defs>'
+        f'<rect x="{vault_left:.1f}" y="{surface_y:.1f}" width="{vault_w:.1f}" height="{vault_h:.1f}" '
+        'rx="4" fill="url(#vaultBg)" stroke="rgba(148,163,184,0.38)" stroke-width="1.4"/>'
+        f'<line x1="60" y1="{surface_y:.1f}" x2="{vault_right + 4:.1f}" y2="{surface_y:.1f}" '
+        'stroke="#d4af37" stroke-width="2"/>'
+        '<text x="68" y="51.5" text-anchor="end" fill="#f5d061" font-size="9.5" '
+        'font-family="ui-sans-serif,system-ui,sans-serif" font-weight="700">0.0 m</text>'
+        '<text x="68" y="209" text-anchor="end" fill="#64748b" font-size="9" '
+        'font-family="ui-sans-serif,system-ui,sans-serif">-29.5 m</text>'
+        + "".join(level_lines_parts)
+        + surface_scene
+        + "".join(trays_svg_parts)
+        + '</svg>'
+    )
+
+    return (
+        '<div class="section-svg-wrap">'
+        '<div class="section-svg-head">'
+        '<span class="section-svg-title">Corte transversal en vivo · Foso del Hipogeo (N1–N6)</span>'
+        f'<span>Progreso global: <strong style="color:#f5d061;">{hypogeum_progress}%</strong> · Pasa el cursor sobre cada bandeja para ver detalles</span>'
+        '</div>'
+        + svg_markup
+        + '</div>'
+    )
+
+
+def _render_telemetry_panel(
+    trays: list[dict[str, Any]],
+    counts: dict[str, int],
+    scenario: str,
+    hypogeum_progress: int,
+) -> None:
+    """Muestra el corte SVG en vivo y las 6 bandejas del hipogeo con estado, barra, profundidad y UV."""
     uv_on_count = sum(1 for tray in trays if tray.get("uv_active"))
+    section_svg_html = _build_cross_section_svg(
+        trays=trays,
+        scenario=scenario,
+        hypogeum_progress=hypogeum_progress,
+    )
 
     cards_parts: list[str] = []
     for tray in trays:
@@ -807,22 +1027,23 @@ def _render_telemetry_panel(trays: list[dict[str, Any]], counts: dict[str, int])
 
     cards_html = "".join(cards_parts)
 
-    panel_html = f"""
-<div class="telemetry-wrap">
-  <div class="telemetry-head">
-    <div>
-      <span class="telemetry-title">Telemetría en vivo · Sistema de 6 Bandejas del Hipogeo</span>
-      <span class="telemetry-sub">Iluminación UV activa: {uv_on_count}/6 bandejas</span>
-    </div>
-    <div class="telemetry-legend">
-      <span class="legend-pill" style="color:#4ade80;"><span class="dot" style="background:#22c55e;"></span>En superficie: {counts["surface"]}</span>
-      <span class="legend-pill" style="color:#fbbf24;"><span class="dot" style="background:#f59e0b;"></span>En tránsito: {counts["transit"]}</span>
-      <span class="legend-pill" style="color:#e879f9;"><span class="dot" style="background:#d946ef;"></span>En hipogeo: {counts["hypogeum"]}</span>
-    </div>
-  </div>
-  <div class="tray-grid">{cards_html}</div>
-</div>
-"""
+    panel_html = (
+        '<div class="telemetry-wrap">'
+        '<div class="telemetry-head">'
+        '<div>'
+        '<span class="telemetry-title">Telemetría en vivo · Sistema de 6 Bandejas del Hipogeo</span>'
+        f'<span class="telemetry-sub">Iluminación UV activa: {uv_on_count}/6 bandejas</span>'
+        '</div>'
+        '<div class="telemetry-legend">'
+        f'<span class="legend-pill" style="color:#4ade80;"><span class="dot" style="background:#22c55e;"></span>En superficie: {counts["surface"]}</span>'
+        f'<span class="legend-pill" style="color:#fbbf24;"><span class="dot" style="background:#f59e0b;"></span>En tránsito: {counts["transit"]}</span>'
+        f'<span class="legend-pill" style="color:#e879f9;"><span class="dot" style="background:#d946ef;"></span>En hipogeo: {counts["hypogeum"]}</span>'
+        '</div>'
+        '</div>'
+        + section_svg_html
+        + f'<div class="tray-grid">{cards_html}</div>'
+        '</div>'
+    )
     st.markdown(panel_html, unsafe_allow_html=True)
 
 
@@ -873,7 +1094,12 @@ def main() -> None:
     )
     components.html(stadium_html, height=int(viewer_height), scrolling=False)
 
-    _render_telemetry_panel(trays=trays, counts=counts)
+    _render_telemetry_panel(
+        trays=trays,
+        counts=counts,
+        scenario=scenario,
+        hypogeum_progress=hypogeum_progress,
+    )
 
 
 if __name__ == "__main__":

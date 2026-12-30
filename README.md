@@ -4,12 +4,13 @@ Aplicación web interactiva en **Streamlit** y **Three.js** para explorar el nue
 
 ## Características principales
 
-- **Motor 3D interactivo (Three.js + OrbitControls):** navegación fluida (orbitar, zoom y paneo) directamente en el navegador dentro de un contenedor autocontenido sin servidores locales adicionales ni archivos de textura externos.
-- **Hipogeo mecánico de 6 niveles:** simulación secuencial del descenso y apilamiento de las 6 bandejas de césped natural sobre estructura metálica con guías hidráulicas y luces LED UV de crecimiento (violeta/magenta), dejando expuesta la losa de hormigón para eventos.
-- **Techo retráctil y fachada envolvente:** apertura/cierre continuo de la cubierta retráctil y lamas metálicas exteriores optimizadas con `InstancedMesh` con modo de corte transversal mediante control de opacidad.
-- **Videomarcador 360° dinámico:** anillo suspendido con textura animada adaptada al escenario activo.
-- **Texturas procedurales (`CanvasTexture`):** césped rayado con líneas reglamentarias alineadas entre las 6 bandejas, acero cepillado, graderío azul marino y blanco, hormigón arquitectónico y marcador 360°.
-- **Iluminación y escenarios:** modos de *Día*, *Atardecer* y *Noche*, junto con configuraciones para partido de fútbol, concierto (con escenario y pista oculta) e ingeniería en corte transversal.
+- **Motor 3D interactivo (Three.js + OrbitControls):** navegación fluida (orbitar, zoom y paneo) directamente en el navegador dentro de un contenedor autocontenido sin servidores locales adicionales ni archivos de textura externos, con **controles en vivo integrados en el HUD** (Auto-órbita, Play/Pause del hipogeo y Reiniciar cámara).
+- **Entorno urbano del Paseo de la Castellana:** arbolado perimetral en `InstancedMesh`, farolas y bolardos con halos nocturnos, accesos de la plaza y silueta urbana en el horizonte respetando el corte transversal del hipogeo.
+- **Realismo metálico y fachada envolvente:** cubierta retráctil móvil y lamas metálicas exteriores optimizadas con `InstancedMesh` con reflejos procedurales equirectangulares (`CanvasTexture`) calibrados para Día, Atardecer y Noche, además de corte transversal mediante opacidad.
+- **Graderío vivo y detalle FIFA / Concierto:** afición procedural animada (`InstancedMesh`), banquillos técnicos, túnel de vestuarios, vallas LED perimetrales dinámicas, redes de portería translúcidas y banderines de córner. En modo Concierto se añaden torre FOH, pantallas LED laterales y público en pista con pulseras LED luminosas.
+- **Hipogeo mecánico ultradetallado (6 niveles):** descenso y apilamiento secuencial de las 6 bandejas de césped con cilindros hidráulicos telescópicos cromados, vigas de celosía, conductos HVAC, pasarelas de mantenimiento amarillas con barandillas, tuberías de riego/drenaje, luces LED UV violeta/magenta y balizas LED de estado por nivel (`N1`–`N6`).
+- **Iluminación cinematográfica y videomarcador 360°:** modos de *Día*, *Atardecer* y *Noche* con haces de luz volumétrica desde los reflectores de las cerchas y halo atmosférico en el horizonte, junto a un marcador 360° dinámico adaptado al escenario.
+- **Texturas procedurales (`CanvasTexture`):** césped rayado con líneas reglamentarias alineadas entre las 6 bandejas, acero cepillado, entorno equirectangular de reflejos, graderío azul marino y blanco, hormigón arquitectónico, vallas publicitarias y marcador 360°.
 
 ## Estructura del proyecto
 
@@ -35,9 +36,12 @@ Desde la barra lateral de `app.py` puedes ajustar en tiempo real:
   - *Opacidad de la fachada / corte transversal* (`0%` – `100%`).
 - **Iluminación:** `Día`, `Atardecer` y `Noche`.
 - **Presets de cámara:** `Aérea`, `A ras de césped`, `Corte del hipogeo (6 niveles)` y `Cenital`.
+- **Restablecer vista:** botón en la barra lateral para volver al estado recomendado del escenario activo.
+- **Controles en vivo en el visor 3D (HUD):** botones compactos para **Auto-órbita / Tour**, **Animar hipogeo (Play/Pause)** en tiempo real sin recargar Streamlit y **Reiniciar cámara**.
 
-Debajo del visor 3D se muestra el **panel de telemetría en vivo** de las bandejas `Bandeja 1` a `Bandeja 6`, con:
+Debajo del visor 3D se muestra el **panel de telemetría en vivo** junto con un **diagrama interactivo de corte transversal SVG en tiempo real** sincronizado con las bandejas `Bandeja 1` a `Bandeja 6`, que incluye:
 
+- **Representación gráfica del foso (`N1`–`N6`):** losa de superficie (`Y = 0 m`), posición vertical real de cada bandeja (`-6.5 m` a `-27.5 m`) y estado de las luces UV.
 - **Estado codificado por color:** `EN SUPERFICIE` (verde), `EN TRÁNSITO` (ámbar) y `EN HIPOGEO` (violeta).
 - **Progreso individual** (`%`), **profundidad** bajo el terreno de juego (en metros) y **estado de iluminación UV** (`UV ON` / `UV OFF`).
 
