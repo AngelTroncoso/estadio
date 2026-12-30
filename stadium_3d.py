@@ -39,6 +39,7 @@ CAMERA_AERIAL = "Aérea"
 CAMERA_PITCH = "A ras de césped"
 CAMERA_HYPOGEUM = "Corte del hipogeo (6 niveles)"
 CAMERA_TOP = "Cenital"
+CAMERA_CITY = "Plaza / Ciudad"
 
 # Capas de analítica espacial (Digital Twin 2026)
 OVERLAY_NONE = "Ninguno"
@@ -179,6 +180,7 @@ def build_stadium_html(
             "CAMERA_PITCH": CAMERA_PITCH,
             "CAMERA_HYPOGEUM": CAMERA_HYPOGEUM,
             "CAMERA_TOP": CAMERA_TOP,
+            "CAMERA_CITY": CAMERA_CITY,
             "OVERLAY_NONE": OVERLAY_NONE,
             "OVERLAY_HEATMAP": OVERLAY_HEATMAP,
             "OVERLAY_PASSING": OVERLAY_PASSING,
@@ -391,6 +393,39 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     color: #faf5ff;
     box-shadow: 0 0 12px rgba(192, 132, 252, 0.32);
   }
+  .hud-btn.active-gold {
+    background: rgba(250, 204, 21, 0.24);
+    border-color: #fbbf24;
+    color: #fef9c3;
+    box-shadow: 0 0 12px rgba(250, 204, 21, 0.30);
+  }
+  .hud-match-pill {
+    display: none;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 10px;
+    border-radius: 9px;
+    background: rgba(8, 22, 48, 0.84);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    backdrop-filter: blur(8px);
+  }
+  .hud-match-pill.visible { display: inline-flex; }
+  .hud-match-pill.goal {
+    background: rgba(180, 83, 9, 0.90);
+    border-color: #fde047;
+    box-shadow: 0 0 18px rgba(250, 204, 21, 0.55);
+  }
+  .hud-match-ev {
+    color: #fde047;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
   .hud-hint {
     padding: 5px 10px;
     border-radius: 8px;
@@ -482,7 +517,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <button type="button" class="hud-btn" id="btn-orbit" title="Activar o desactivar giro automático">⟳ Auto-órbita</button>
       <button type="button" class="hud-btn" id="btn-hypo-play" title="Animar el hipogeo de 0% a 100% en vivo">▶ Animar hipogeo</button>
       <button type="button" class="hud-btn" id="btn-annotations" title="Mostrar u ocultar cotas y etiquetas 3D">⌖ Cotas 3D</button>
+      <button type="button" class="hud-btn" id="btn-follow-ball" style="display:none;" title="Seguir la pelota y la jugada en vivo">⚽ Seguir balón</button>
       <button type="button" class="hud-btn" id="btn-reset-cam" title="Volver al encuadre recomendado">⌂ Reiniciar cámara</button>
+    </div>
+    <div class="hud-match-pill" id="hud-match-pill">
+      <span id="hud-score">RMA 2 - 0 RIV</span>
+      <span class="hud-sep">|</span>
+      <span class="hud-match-ev" id="hud-match-ev">EN JUEGO</span>
     </div>
     <div class="hud-hint">Arrastrar: Rotar · Rueda: Zoom · Clic der.: Desplazar</div>
     <div class="hud-legend" id="hud-legend">
@@ -528,8 +569,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   const btnOrbit = document.getElementById("btn-orbit");
   const btnHypoPlay = document.getElementById("btn-hypo-play");
   const btnAnnotations = document.getElementById("btn-annotations");
+  const btnFollowBall = document.getElementById("btn-follow-ball");
   const btnResetCam = document.getElementById("btn-reset-cam");
+  const hudMatchPill = document.getElementById("hud-match-pill");
+  const hudScoreEl = document.getElementById("hud-score");
+  const hudMatchEvEl = document.getElementById("hud-match-ev");
   const annotationsLayer = document.getElementById("annotations-layer");
+  let followBall = false;
   const miniDots = [0, 1, 2, 3, 4, 5].map(i => document.getElementById("tdot-" + i));
 
   scenarioEl.textContent = CONFIG.scenario.split(" (")[0];
@@ -620,6 +666,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   controls.addEventListener("start", function () {
     camTransition = null;
+    if (followBall) {
+      followBall = false;
+      if (btnFollowBall) btnFollowBall.classList.remove("active-gold");
+    }
   });
 
   // -----------------------------------------------------------------------
@@ -641,6 +691,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   CAMERA_PRESETS[C.CAMERA_TOP] = {
     pos: new THREE.Vector3(0.1, 228, 16),
     target: new THREE.Vector3(0, -2, 0)
+  };
+  CAMERA_PRESETS[C.CAMERA_CITY] = {
+    pos: new THREE.Vector3(-196, 36, 128),
+    target: new THREE.Vector3(-58, 12, -26)
   };
 
   const activePreset = CAMERA_PRESETS[CONFIG.cameraPreset] || CAMERA_PRESETS[C.CAMERA_AERIAL];
@@ -1030,20 +1084,202 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     return tex;
   }
 
-  function makeShopSignTexture(label, bgHex, accentHex) {
+  function makeShopSignTexture(label, bgHex, accentHex, subLabel) {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 112;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 512, 112);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, 0, 512, 8);
+    ctx.fillRect(0, 104, 512, 8);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = subLabel ? "bold 36px sans-serif" : "bold 40px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, 256, subLabel ? 42 : 56);
+    if (subLabel) {
+      ctx.fillStyle = accentHex;
+      ctx.font = "bold 20px sans-serif";
+      ctx.fillText(subLabel, 256, 80);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeAwningStripeTexture(c1, c2) {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 64;
+    const ctx = c.getContext("2d");
+    for (let x = 0; x < 256; x += 32) {
+      ctx.fillStyle = ((x / 32) % 2 === 0) ? c1 : c2;
+      ctx.fillRect(x, 0, 32, 64);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeTotemMapTexture(title, lines, accent) {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 512;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#0b1428";
+    ctx.fillRect(0, 0, 256, 512);
+    ctx.fillStyle = accent || "#fbbf24";
+    ctx.fillRect(0, 0, 256, 16);
+    ctx.fillRect(0, 496, 256, 16);
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "bold 26px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(title, 128, 56);
+    // Mini plano esquemático del estadio
+    ctx.fillStyle = "#166534";
+    ctx.fillRect(58, 86, 140, 88);
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(128, 130, 84, 56, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath(); ctx.arc(46, 130, 7, 0, Math.PI * 2); ctx.fill();
+    // Líneas direccionales
+    ctx.textAlign = "left";
+    ctx.font = "bold 21px sans-serif";
+    (lines || []).forEach((ln, idx) => {
+      const y = 232 + idx * 52;
+      ctx.fillStyle = idx % 2 === 0 ? "rgba(30,58,138,0.55)" : "rgba(15,23,42,0.7)";
+      ctx.fillRect(16, y - 22, 224, 42);
+      ctx.fillStyle = idx === 0 ? "#fde047" : "#e2e8f0";
+      ctx.fillText(ln, 26, y + 6);
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeRoadSignTexture(line1, line2, bgHex, borderHex) {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 160;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = bgHex || "#0c4a6e";
+    ctx.fillRect(0, 0, 512, 160);
+    ctx.strokeStyle = borderHex || "#f8fafc";
+    ctx.lineWidth = 10;
+    ctx.strokeRect(10, 10, 492, 140);
+    ctx.fillStyle = "#f8fafc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "bold 38px sans-serif";
+    ctx.fillText(line1, 256, line2 ? 58 : 80);
+    if (line2) {
+      ctx.fillStyle = "#fde047";
+      ctx.font = "bold 28px sans-serif";
+      ctx.fillText(line2, 256, 112);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeMetroDiamondTexture() {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 256;
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.beginPath();
+    ctx.moveTo(128, 12); ctx.lineTo(244, 128); ctx.lineTo(128, 244); ctx.lineTo(12, 128);
+    ctx.closePath();
+    ctx.fillStyle = "#dc2626";
+    ctx.fill();
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = "#f8fafc";
+    ctx.stroke();
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillRect(14, 96, 228, 64);
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 46px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Metro", 128, 130);
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeSoccerBallTexture() {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 128;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = "#111827";
+    const spots = [
+      [32, 32], [96, 32], [160, 32], [224, 32],
+      [64, 64], [128, 64], [192, 64], [0, 64], [256, 64],
+      [32, 96], [96, 96], [160, 96], [224, 96]
+    ];
+    spots.forEach(([sx, sy]) => {
+      ctx.beginPath();
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+        const r = 13;
+        if (k === 0) ctx.moveTo(sx + Math.cos(a) * r, sy + Math.sin(a) * r);
+        else ctx.lineTo(sx + Math.cos(a) * r, sy + Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeFacadePaletteTexture(mode, baseColor, glassTint) {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 512;
+    const ctx = c.getContext("2d");
+    const isDay = mode === C.LIGHTING_DAY;
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(0, 0, 256, 512);
+    // Cornisas horizontales
+    ctx.fillStyle = "rgba(0,0,0,0.16)";
+    for (let y = 0; y < 512; y += 64) ctx.fillRect(0, y, 256, 4);
+    for (let y = 14; y < 498; y += 22) {
+      for (let x = 10; x < 246; x += 24) {
+        const lit = rand() > (isDay ? 0.78 : (mode === C.LIGHTING_SUNSET ? 0.52 : 0.40));
+        if (isDay) {
+          ctx.fillStyle = lit ? glassTint : "rgba(30,41,59,0.55)";
+        } else if (lit) {
+          ctx.fillStyle = rand() > 0.36 ? "rgba(253, 224, 138, 0.88)" : "rgba(186, 230, 253, 0.82)";
+        } else {
+          ctx.fillStyle = "rgba(12, 18, 34, 0.76)";
+        }
+        ctx.fillRect(x, y, 15, 13);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.encoding = THREE.sRGBEncoding;
+    return tex;
+  }
+
+  function makeTifoBannerTexture(text, bgHex, fgHex, borderHex) {
     const c = document.createElement("canvas");
     c.width = 512; c.height = 96;
     const ctx = c.getContext("2d");
     ctx.fillStyle = bgHex;
     ctx.fillRect(0, 0, 512, 96);
-    ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, 512, 8);
-    ctx.fillRect(0, 88, 512, 8);
-    ctx.fillStyle = "#f8fafc";
-    ctx.font = "bold 40px sans-serif";
+    ctx.fillStyle = borderHex;
+    ctx.fillRect(0, 0, 512, 10);
+    ctx.fillRect(0, 86, 512, 10);
+    ctx.fillStyle = fgHex;
+    ctx.font = "bold 46px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, 256, 50);
+    ctx.fillText(text, 256, 50);
     const tex = new THREE.CanvasTexture(c);
     tex.encoding = THREE.sRGBEncoding;
     return tex;
@@ -1495,25 +1731,128 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   plazaMesh.receiveShadow = true;
   scene.add(plazaMesh);
 
+  // -----------------------------------------------------------------------
+  // Red viaria tipo ciudad (Madrid: Castellana + Concha Espina + Padre Damián
+  // + Rafael Salgado), carril bici, pasos de peatones y parque urbano
+  // -----------------------------------------------------------------------
   const roadMat = new THREE.MeshStandardMaterial({
-    color: CONFIG.lighting === C.LIGHTING_DAY ? 0x4b5563 : 0x1f2937,
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0x4b5563 : 0x1c2432,
     roughness: 0.92,
     metalness: 0.04
   });
-  const castellana = new THREE.Mesh(new THREE.PlaneGeometry(34, 420), roadMat);
+  const sidewalkMat = new THREE.MeshStandardMaterial({
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0xbfc7d4 : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0x9b92a3 : 0x475569),
+    roughness: 0.86,
+    metalness: 0.05
+  });
+  const laneMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.62 });
+  const yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.72 });
+  const bikeLaneMat = new THREE.MeshStandardMaterial({
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0x16a34a : 0x15803d,
+    roughness: 0.82
+  });
+
+  // Paseo de la Castellana (Oeste, eje N-S)
+  const castellana = new THREE.Mesh(new THREE.PlaneGeometry(34, 460), roadMat);
   castellana.rotation.x = -Math.PI / 2;
-  castellana.position.set(-148, -0.26, 0);
+  castellana.position.set(-148, -0.27, 0);
   castellana.receiveShadow = true;
   scene.add(castellana);
 
-  const laneMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.55 });
-  for (let lz = -190; lz <= 190; lz += 22) {
-    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 10), laneMat);
+  // Mediana con setos en la Castellana
+  const median = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.28, 390), sidewalkMat);
+  median.position.set(-148, -0.18, 0);
+  scene.add(median);
+
+  // Carril bici verde junto al estadio
+  const bikeLane = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 380), bikeLaneMat);
+  bikeLane.rotation.x = -Math.PI / 2;
+  bikeLane.position.set(-129.2, -0.24, 0);
+  scene.add(bikeLane);
+
+  for (let lz = -210; lz <= 210; lz += 20) {
+    if (Math.abs(lz + 124) < 16 || Math.abs(lz - 122) < 14) continue;
+    [-156.5, -139.5].forEach(lx => {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 8.5), laneMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(lx, -0.22, lz);
+      scene.add(dash);
+    });
+  }
+
+  // Avenida de Concha Espina (Norte, eje E-O)
+  const conchaEspina = new THREE.Mesh(new THREE.PlaneGeometry(460, 24), roadMat);
+  conchaEspina.rotation.x = -Math.PI / 2;
+  conchaEspina.position.set(0, -0.265, -124);
+  conchaEspina.receiveShadow = true;
+  scene.add(conchaEspina);
+  for (let lx = -210; lx <= 210; lx += 22) {
+    if (Math.abs(lx + 148) < 20 || Math.abs(lx - 138) < 14) continue;
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 0.45), yellowLineMat);
     dash.rotation.x = -Math.PI / 2;
-    dash.position.set(-148, -0.22, lz);
+    dash.position.set(lx, -0.215, -124);
     scene.add(dash);
   }
 
+  // Calle de Padre Damián (Este, eje N-S)
+  const padreDamian = new THREE.Mesh(new THREE.PlaneGeometry(20, 440), roadMat);
+  padreDamian.rotation.x = -Math.PI / 2;
+  padreDamian.position.set(138, -0.268, 0);
+  padreDamian.receiveShadow = true;
+  scene.add(padreDamian);
+  for (let lz = -200; lz <= 200; lz += 20) {
+    if (Math.abs(lz + 124) < 16 || Math.abs(lz - 122) < 14) continue;
+    const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 8.5), laneMat);
+    dash.rotation.x = -Math.PI / 2;
+    dash.position.set(138, -0.215, lz);
+    scene.add(dash);
+  }
+
+  // Calle de Rafael Salgado (Sur, solo fuera del corte transversal)
+  if (!isCutaway) {
+    const rafaelSalgado = new THREE.Mesh(new THREE.PlaneGeometry(460, 20), roadMat);
+    rafaelSalgado.rotation.x = -Math.PI / 2;
+    rafaelSalgado.position.set(0, -0.265, 122);
+    rafaelSalgado.receiveShadow = true;
+    scene.add(rafaelSalgado);
+    for (let lx = -210; lx <= 210; lx += 22) {
+      if (Math.abs(lx + 148) < 20 || Math.abs(lx - 138) < 14) continue;
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(9.0, 0.42), laneMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(lx, -0.215, 122);
+      scene.add(dash);
+    }
+  }
+
+  // Helper de paso de peatones (cebra)
+  function addCrosswalk(cx, cz, horizontal, width) {
+    const stripeCount = 7;
+    const span = width || 14;
+    for (let s = 0; s < stripeCount; s++) {
+      const off = -span / 2 + (s + 0.5) * (span / stripeCount);
+      const geo = horizontal ? new THREE.PlaneGeometry(1.15, 4.4) : new THREE.PlaneGeometry(4.4, 1.15);
+      const m = new THREE.Mesh(geo, laneMat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.set(cx + (horizontal ? off : 0), -0.205, cz + (horizontal ? 0 : off));
+      scene.add(m);
+    }
+  }
+  addCrosswalk(-139, -108, true, 13);
+  addCrosswalk(-157, -108, true, 13);
+  addCrosswalk(-127, -124, false, 18);
+  addCrosswalk(-127, -34, false, 12);
+  addCrosswalk(-148, -60, true, 28);
+  addCrosswalk(138, -108, true, 15);
+  addCrosswalk(126, -124, false, 18);
+  addCrosswalk(0, -124, false, 18);
+  if (!isCutaway) {
+    addCrosswalk(-148, 60, true, 28);
+    addCrosswalk(-127, 122, false, 16);
+    addCrosswalk(0, 122, false, 16);
+    addCrosswalk(138, 108, true, 15);
+  }
+
+  // Rampas de acceso perimetral del estadio
   const rampMat = new THREE.MeshStandardMaterial({
     color: CONFIG.lighting === C.LIGHTING_DAY ? 0xbec8d6 : 0x4b5563,
     roughness: 0.8,
@@ -1528,57 +1867,99 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     scene.add(ramp);
   });
 
-  // Arbolado perimetral en THREE.InstancedMesh
-  const treeCoords = [];
-  for (let tz = -155; tz <= 155; tz += 22) {
-    treeCoords.push([-125, tz]);
-    treeCoords.push([-172, tz]);
-    if (Math.abs(tz) > 48) treeCoords.push([126, tz]);
-  }
-  for (let tx = -95; tx <= 95; tx += 24) {
-    treeCoords.push([tx, -108]);
-    if (!isCutaway || Math.abs(tx) > 80) treeCoords.push([tx, 108]);
-  }
-  const trunkInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.45, 0.65, 5.2, 6),
-    new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.95 }),
-    treeCoords.length
-  );
-  const crownInst = new THREE.InstancedMesh(
-    new THREE.IcosahedronGeometry(3.6, 1),
-    new THREE.MeshStandardMaterial({
-      color: CONFIG.lighting === C.LIGHTING_DAY ? 0x2f7d47 : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0x3b623b : 0x1d4a33),
-      roughness: 0.88
-    }),
-    treeCoords.length
-  );
-  const dummy = new THREE.Object3D();
-  treeCoords.forEach((tc, idx) => {
-    const sc = 0.85 + rand() * 0.45;
-    dummy.position.set(tc[0], 2.2 * sc, tc[1]);
-    dummy.scale.set(sc, sc, sc);
-    dummy.rotation.set(0, rand() * Math.PI, 0);
-    dummy.updateMatrix();
-    trunkInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(tc[0], 6.0 * sc, tc[1]);
-    dummy.scale.set(sc, sc * (0.9 + rand() * 0.3), sc);
-    dummy.updateMatrix();
-    crownInst.setMatrixAt(idx, dummy.matrix);
+  // -----------------------------------------------------------------------
+  // PARQUE URBANO BERNABÉU (Este: césped, estanque/fuente con agua y patos)
+  // -----------------------------------------------------------------------
+  const parkLawnMat = new THREE.MeshStandardMaterial({
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0x3b8c4e : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0x376643 : 0x1a4230),
+    roughness: 0.94
   });
-  trunkInst.instanceMatrix.needsUpdate = true;
-  crownInst.instanceMatrix.needsUpdate = true;
-  scene.add(trunkInst, crownInst);
+  const parkCenter = { x: 175, z: 46 };
+  const parkBase = new THREE.Mesh(new THREE.BoxGeometry(46, 0.36, 86), parkLawnMat);
+  parkBase.position.set(parkCenter.x, -0.22, parkCenter.z);
+  parkBase.receiveShadow = true;
+  scene.add(parkBase);
 
-  // Farolas con halos suaves
-  const lampPositions = [];
-  for (let i = 0; i < 16; i++) {
-    const ang = (i / 16) * Math.PI * 2;
-    const lx = 118 * Math.cos(ang);
-    const lz = 96 * Math.sin(ang);
-    if (isCutaway && lz > 38 && Math.abs(lx) < 88) continue;
-    lampPositions.push([lx, lz]);
+  // Bordillo de piedra del parque y caminos peatonales en cruz
+  const stoneCurbMat = new THREE.MeshStandardMaterial({
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0xd6d3d1 : 0x64748b,
+    roughness: 0.85
+  });
+  const parkPathA = new THREE.Mesh(new THREE.PlaneGeometry(46, 5.6), sidewalkMat);
+  parkPathA.rotation.x = -Math.PI / 2; parkPathA.position.set(parkCenter.x, -0.02, parkCenter.z);
+  const parkPathB = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 86), sidewalkMat);
+  parkPathB.rotation.x = -Math.PI / 2; parkPathB.position.set(parkCenter.x, -0.02, parkCenter.z);
+  scene.add(parkPathA, parkPathB);
+
+  // Parterre verde adicional al oeste de la Castellana (bulevar ajardinado)
+  const westGreen = new THREE.Mesh(new THREE.BoxGeometry(22, 0.30, 175), parkLawnMat);
+  westGreen.position.set(-180, -0.24, -10);
+  westGreen.receiveShadow = true;
+  scene.add(westGreen);
+
+  // Estanque / fuente circular en Parque Bernabéu
+  const pondRing = new THREE.Mesh(
+    new THREE.RingGeometry(10.6, 12.1, 32),
+    stoneCurbMat
+  );
+  pondRing.rotation.x = -Math.PI / 2;
+  pondRing.position.set(parkCenter.x, 0.08, parkCenter.z);
+  scene.add(pondRing);
+  const pondRimWall = new THREE.Mesh(
+    new THREE.TorusGeometry(11.3, 0.65, 8, 32),
+    stoneCurbMat
+  );
+  pondRimWall.rotation.x = Math.PI / 2;
+  pondRimWall.position.set(parkCenter.x, 0.22, parkCenter.z);
+  scene.add(pondRimWall);
+  const pondWater = new THREE.Mesh(
+    new THREE.CircleGeometry(10.8, 32),
+    new THREE.MeshStandardMaterial({
+      color: CONFIG.lighting === C.LIGHTING_DAY ? 0x0ea5e9 : (CONFIG.lighting === C.LIGHTING_SUNSET ? 0x2563eb : 0x0c4a6e),
+      roughness: 0.12,
+      metalness: 0.65,
+      envMapIntensity: 1.4
+    })
+  );
+  pondWater.rotation.x = -Math.PI / 2;
+  pondWater.position.set(parkCenter.x, 0.04, parkCenter.z);
+  scene.add(pondWater);
+
+  // Surtidor central de la fuente + chorros animados
+  const fountainPedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.8, 1.4, 12), stoneCurbMat);
+  fountainPedestal.position.set(parkCenter.x, 0.55, parkCenter.z);
+  scene.add(fountainPedestal);
+  const fountainJets = [];
+  const jetMat = new THREE.MeshBasicMaterial({
+    color: CONFIG.lighting === C.LIGHTING_DAY ? 0xe0f2fe : 0xbae6fd,
+    transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending
+  });
+  for (let ji = 0; ji < 6; ji++) {
+    const a = (ji / 6) * Math.PI * 2;
+    const drop = new THREE.Mesh(new THREE.ConeGeometry(0.28, 3.2, 6), jetMat);
+    drop.position.set(parkCenter.x + Math.cos(a) * 0.65, 2.5, parkCenter.z + Math.sin(a) * 0.65);
+    drop.rotation.z = -Math.cos(a) * 0.22;
+    drop.rotation.x = Math.sin(a) * 0.22;
+    scene.add(drop);
+    fountainJets.push({ mesh: drop, phase: ji * 1.05 });
   }
+  const fountainPlume = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.65, 4.6, 8), jetMat);
+  fountainPlume.position.set(parkCenter.x, 3.1, parkCenter.z);
+  scene.add(fountainPlume);
+
+  // Segunda placita-fuente pequeña en el bulevar Oeste (Castellana)
+  const westFountain = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 5.0, 0.6, 20), stoneCurbMat);
+  westFountain.position.set(-180, 0.05, -62);
+  scene.add(westFountain);
+  const westWater = new THREE.Mesh(
+    new THREE.CircleGeometry(4.1, 20),
+    new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.14, metalness: 0.6 })
+  );
+  westWater.rotation.x = -Math.PI / 2;
+  westWater.position.set(-180, 0.37, -62);
+  scene.add(westWater);
+
+  // Farolas urbanas con halos suaves
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.35 });
   const bulbMat = new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0xf8fafc : 0xfde68a });
   const haloSpriteMat = new THREE.MeshBasicMaterial({
@@ -1588,46 +1969,375 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     blending: THREE.AdditiveBlending,
     depthWrite: false
   });
+  const lampPositions = [];
+  for (let i = 0; i < 18; i++) {
+    const ang = (i / 18) * Math.PI * 2;
+    const lx = 116 * Math.cos(ang);
+    const lz = 93 * Math.sin(ang);
+    if (isCutaway && lz > 38 && Math.abs(lx) < 92) continue;
+    lampPositions.push([lx, lz]);
+  }
+  // Farolas adicionales a lo largo de la Castellana y Parque Bernabéu
+  [-167, -129].forEach(lx => {
+    for (let lz = -160; lz <= 160; lz += 40) {
+      if (Math.abs(lz + 124) < 16 || Math.abs(lz - 122) < 16) continue;
+      lampPositions.push([lx, lz]);
+    }
+  });
+  lampPositions.push([156, 16], [194, 16], [156, 76], [194, 76]);
   lampPositions.forEach(lp => {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 7.2, 6), poleMat);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 7.2, 6), poleMat);
     pole.position.set(lp[0], 3.3, lp[1]);
     scene.add(pole);
-    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 8), bulbMat);
-    bulb.position.set(lp[0], 7.1, lp[1]);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.50, 8, 8), bulbMat);
+    bulb.position.set(lp[0], 7.05, lp[1]);
     scene.add(bulb);
     if (CONFIG.lighting !== C.LIGHTING_DAY) {
-      const halo = new THREE.Mesh(new THREE.SphereGeometry(2.6, 8, 8), haloSpriteMat);
-      halo.position.set(lp[0], 7.1, lp[1]);
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(2.5, 8, 8), haloSpriteMat);
+      halo.position.set(lp[0], 7.05, lp[1]);
       scene.add(halo);
     }
   });
 
-  // Silueta urbana
-  const bldgTex = makeBuildingFacadeTexture(CONFIG.lighting);
-  const bldgMat = new THREE.MeshStandardMaterial({ map: bldgTex, roughness: 0.78, metalness: 0.22 });
+  // -----------------------------------------------------------------------
+  // 5 ESPECIES DISTINTAS DE ÁRBOLES Y VEGETACIÓN (InstancedMesh)
+  // 1) Plátano de sombra / Roble  2) Pino mediterráneo / Ciprés
+  // 3) Palmera con frondas arqueadas  4) Jacaranda / Árbol en flor lila-rosa
+  // 5) Setos recortados y maceteros con flores
+  // -----------------------------------------------------------------------
+  const dummy = new THREE.Object3D();
+  const isDayMode = CONFIG.lighting === C.LIGHTING_DAY;
+  const isSunsetMode = CONFIG.lighting === C.LIGHTING_SUNSET;
+
+  const barkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.95 });
+  const palmBarkMat = new THREE.MeshStandardMaterial({ color: 0x7c5c43, roughness: 0.92 });
+
+  const oakCoords = [];
+  const pineCoords = [];
+  const palmCoords = [];
+  const blossomCoords = [];
+  const hedgeCoords = [];
+
+  // Arbolado de Paseo de la Castellana (alternando Plátano, Jacaranda y Pino)
+  for (let tz = -170; tz <= 170; tz += 22) {
+    if (Math.abs(tz + 124) < 16 || Math.abs(tz - 122) < 16) continue;
+    const mod = Math.abs(Math.round(tz / 22)) % 4;
+    if (mod === 0) oakCoords.push([-125, tz]);
+    else if (mod === 1) blossomCoords.push([-125, tz]);
+    else if (mod === 2) oakCoords.push([-125, tz]);
+    else palmCoords.push([-125, tz]);
+
+    if (tz % 44 === 0 && Math.abs(tz + 102) > 12 && Math.abs(tz - 82) > 12) oakCoords.push([-171, tz]);
+    else if (Math.abs(tz) < 96 && Math.abs(tz - 82) > 12) pineCoords.push([-171, tz]);
+    else if (Math.abs(tz + 102) > 12 && Math.abs(tz - 82) > 12) blossomCoords.push([-171, tz]);
+  }
+  // Avenida Norte (Concha Espina) y perímetro del estadio
+  for (let tx = -92; tx <= 92; tx += 23) {
+    const idx = Math.abs(Math.round(tx / 23)) % 3;
+    if (idx === 0) oakCoords.push([tx, -109]);
+    else if (idx === 1) blossomCoords.push([tx, -109]);
+    else pineCoords.push([tx, -109]);
+    if (!isCutaway && Math.abs(tx) > 18) {
+      if (idx === 0) blossomCoords.push([tx, 108]);
+      else if (idx === 1) palmCoords.push([tx, 108]);
+      else oakCoords.push([tx, 108]);
+    }
+  }
+  // Palmeras icónicas flanqueando accesos principales (Oeste y Este)
+  [[-116, -20], [-116, 20], [-116, -42], [-116, 42], [122, -18], [122, 18], [122, -40], [122, 40]]
+    .forEach(p => palmCoords.push(p));
+
+  // Bosque variado de Parque Bernabéu (rodeando el estanque)
   [
-    [-225, -110, 32, 82, 26], [-230, -52, 28, 108, 30], [-228, 18, 34, 74, 28],
-    [-224, 88, 30, 96, 26], [-210, 152, 36, 62, 28],
-    [-115, -185, 42, 68, 28], [-45, -195, 38, 88, 30], [25, -192, 46, 58, 26],
-    [102, -182, 34, 92, 28], [185, -145, 36, 64, 30],
-    [220, -68, 30, 78, 28], [225, 10, 34, 56, 30], [218, 84, 32, 70, 26]
-  ].forEach(bp => {
-    const bm = new THREE.Mesh(new THREE.BoxGeometry(bp[2], bp[3], bp[4]), bldgMat);
-    bm.position.set(bp[0], bp[3] / 2 - 0.5, bp[1]);
+    [160, 12], [168, 10], [182, 11], [190, 14],
+    [159, 78], [170, 82], [183, 80], [191, 75]
+  ].forEach((p, idx) => {
+    if (idx % 3 === 0) pineCoords.push(p);
+    else if (idx % 3 === 1) oakCoords.push(p);
+    else blossomCoords.push(p);
+  });
+  [[158, 28], [191, 28], [158, 62], [191, 62]].forEach(p => palmCoords.push(p));
+  [[162, 20], [188, 20], [162, 70], [188, 70]].forEach(p => blossomCoords.push(p));
+
+  // Bulevar Oeste (arboleda paralela)
+  [[-182, -88], [-180, -40], [-182, -20], [-178, 12], [-183, 38], [-179, 64]].forEach((p, idx) => {
+    if (idx % 2 === 0) pineCoords.push(p);
+    else oakCoords.push(p);
+  });
+
+  // Setos recortados / parterres en la mediana de la Castellana, parque y plaza
+  for (let hz = -168; hz <= 168; hz += 16) {
+    if (Math.abs(hz + 124) < 18 || Math.abs(hz - 122) < 18) continue;
+    hedgeCoords.push({ x: -148, z: hz, sx: 1.5, sz: 9.2, ry: 0, flower: (Math.abs(hz) % 32 === 0) });
+  }
+  [
+    { x: 162, z: 38, sx: 1.4, sz: 6.0, ry: 0, flower: true },
+    { x: 188, z: 38, sx: 1.4, sz: 6.0, ry: 0, flower: true },
+    { x: 162, z: 54, sx: 1.4, sz: 6.0, ry: 0, flower: false },
+    { x: 188, z: 54, sx: 1.4, sz: 6.0, ry: 0, flower: false },
+    { x: -102, z: -72, sx: 1.5, sz: 7.0, ry: Math.PI / 2, flower: true },
+    { x: 102, z: -72, sx: 1.5, sz: 7.0, ry: Math.PI / 2, flower: true }
+  ].forEach(h => hedgeCoords.push(h));
+
+  // (1) Plátanos / Robles (tronco + doble copa frondosa)
+  if (oakCoords.length > 0) {
+    const tInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.72, 5.4, 7), barkMat, oakCoords.length);
+    const cInst1 = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(3.8, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }),
+      oakCoords.length
+    );
+    const cInst2 = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(2.6, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }),
+      oakCoords.length
+    );
+    const oakShades = isDayMode
+      ? [0x2f7d47, 0x3b8c4e, 0x256b3b, 0x4b9452]
+      : (isSunsetMode ? [0x3d6639, 0x4f6d34, 0x2f5432] : [0x1c4a32, 0x24563a, 0x163d29]);
+    oakCoords.forEach((tc, i) => {
+      const sc = 0.85 + rand() * 0.42;
+      dummy.position.set(tc[0], 2.4 * sc, tc[1]);
+      dummy.rotation.set(0, rand() * Math.PI, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      tInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tc[0], 6.3 * sc, tc[1]);
+      dummy.scale.set(sc * 1.08, sc * (0.85 + rand() * 0.25), sc * 1.08);
+      dummy.updateMatrix();
+      cInst1.setMatrixAt(i, dummy.matrix);
+      cInst1.setColorAt(i, new THREE.Color(oakShades[i % oakShades.length]));
+
+      dummy.position.set(tc[0] + (rand() - 0.5) * 1.8, 7.6 * sc, tc[1] + (rand() - 0.5) * 1.8);
+      dummy.scale.set(sc * 0.95, sc * 0.85, sc * 0.95);
+      dummy.updateMatrix();
+      cInst2.setMatrixAt(i, dummy.matrix);
+      cInst2.setColorAt(i, new THREE.Color(oakShades[(i + 1) % oakShades.length]));
+    });
+    tInst.instanceMatrix.needsUpdate = true;
+    cInst1.instanceMatrix.needsUpdate = true;
+    cInst2.instanceMatrix.needsUpdate = true;
+    if (cInst1.instanceColor) cInst1.instanceColor.needsUpdate = true;
+    if (cInst2.instanceColor) cInst2.instanceColor.needsUpdate = true;
+    scene.add(tInst, cInst1, cInst2);
+  }
+
+  // (2) Pinos mediterráneos / Cipreses (tronco + 3 niveles cónicos)
+  if (pineCoords.length > 0) {
+    const ptInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.32, 0.52, 6.2, 6), barkMat, pineCoords.length);
+    const pineMat = new THREE.MeshStandardMaterial({
+      color: isDayMode ? 0x1e5c3a : (isSunsetMode ? 0x264b34 : 0x133827),
+      roughness: 0.9
+    });
+    const pc1 = new THREE.InstancedMesh(new THREE.ConeGeometry(3.2, 5.2, 7), pineMat, pineCoords.length);
+    const pc2 = new THREE.InstancedMesh(new THREE.ConeGeometry(2.4, 4.8, 7), pineMat, pineCoords.length);
+    const pc3 = new THREE.InstancedMesh(new THREE.ConeGeometry(1.5, 4.0, 7), pineMat, pineCoords.length);
+    pineCoords.forEach((tc, i) => {
+      const sc = 0.85 + rand() * 0.45;
+      dummy.position.set(tc[0], 2.8 * sc, tc[1]);
+      dummy.rotation.set(0, rand() * 6.28, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      ptInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tc[0], 5.6 * sc, tc[1]); dummy.updateMatrix(); pc1.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(tc[0], 8.2 * sc, tc[1]); dummy.updateMatrix(); pc2.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(tc[0], 10.6 * sc, tc[1]); dummy.updateMatrix(); pc3.setMatrixAt(i, dummy.matrix);
+    });
+    [ptInst, pc1, pc2, pc3].forEach(m => { m.instanceMatrix.needsUpdate = true; scene.add(m); });
+  }
+
+  // (3) Palmeras (tronco esbelto + 6 frondas arqueadas)
+  if (palmCoords.length > 0) {
+    const palmTrunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.52, 8.8, 7), palmBarkMat, palmCoords.length);
+    const frondMat = new THREE.MeshStandardMaterial({
+      color: isDayMode ? 0x3f8f45 : (isSunsetMode ? 0x3f7037 : 0x205431),
+      roughness: 0.78, side: THREE.DoubleSide
+    });
+    const frondInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.95, 0.14, 4.6), frondMat, palmCoords.length * 6);
+    let fIdx = 0;
+    palmCoords.forEach((tc, i) => {
+      const sc = 0.9 + rand() * 0.35;
+      const tilt = (rand() - 0.5) * 0.1;
+      dummy.position.set(tc[0], 4.2 * sc, tc[1]);
+      dummy.rotation.set(tilt, rand() * 6.28, -tilt);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      palmTrunks.setMatrixAt(i, dummy.matrix);
+
+      const topY = 8.4 * sc;
+      for (let k = 0; k < 6; k++) {
+        const ang = (k / 6) * Math.PI * 2 + i * 0.3;
+        dummy.position.set(tc[0] + Math.cos(ang) * 2.1 * sc, topY - 0.25, tc[1] + Math.sin(ang) * 2.1 * sc);
+        dummy.rotation.set(0.38, -ang + Math.PI / 2, 0);
+        dummy.scale.set(sc, sc, sc);
+        dummy.updateMatrix();
+        frondInst.setMatrixAt(fIdx++, dummy.matrix);
+      }
+    });
+    palmTrunks.instanceMatrix.needsUpdate = true;
+    frondInst.instanceMatrix.needsUpdate = true;
+    scene.add(palmTrunks, frondInst);
+  }
+
+  // (4) Jacarandas / Árboles en flor (lila / rosa ornamental)
+  if (blossomCoords.length > 0) {
+    const btInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.36, 0.58, 4.8, 6), barkMat, blossomCoords.length);
+    const bcInst = new THREE.InstancedMesh(
+      new THREE.DodecahedronGeometry(3.4, 1),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 }),
+      blossomCoords.length
+    );
+    const bloomPalette = isDayMode
+      ? [0xc084fc, 0xf472b6, 0xa855f7, 0xf9a8d4]
+      : (isSunsetMode ? [0xd8b4fe, 0xfb7185, 0xc084fc] : [0x7e22ce, 0x9d174d, 0x6b21a8]);
+    blossomCoords.forEach((tc, i) => {
+      const sc = 0.85 + rand() * 0.38;
+      dummy.position.set(tc[0], 2.1 * sc, tc[1]);
+      dummy.rotation.set(0, rand() * 6.28, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      btInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tc[0], 5.6 * sc, tc[1]);
+      dummy.scale.set(sc * 1.15, sc * 0.78, sc * 1.15);
+      dummy.updateMatrix();
+      bcInst.setMatrixAt(i, dummy.matrix);
+      bcInst.setColorAt(i, new THREE.Color(bloomPalette[i % bloomPalette.length]));
+    });
+    btInst.instanceMatrix.needsUpdate = true;
+    bcInst.instanceMatrix.needsUpdate = true;
+    if (bcInst.instanceColor) bcInst.instanceColor.needsUpdate = true;
+    scene.add(btInst, bcInst);
+  }
+
+  // (5) Setos recortados y maceteros florales
+  if (hedgeCoords.length > 0) {
+    const hedgeInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1.15, 1),
+      new THREE.MeshStandardMaterial({ color: isDayMode ? 0x2a7a3e : 0x19472c, roughness: 0.9 }),
+      hedgeCoords.length
+    );
+    const flwCoords = hedgeCoords.filter(h => h.flower);
+    const flowerInst = new THREE.InstancedMesh(
+      new THREE.SphereGeometry(0.32, 6, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      Math.max(1, flwCoords.length * 4)
+    );
+    const flwColors = [new THREE.Color(0xf43f5e), new THREE.Color(0xfbbf24), new THREE.Color(0xe879f9), new THREE.Color(0xfb7185)];
+    let flIdx = 0;
+    hedgeCoords.forEach((h, i) => {
+      dummy.position.set(h.x, 0.42, h.z);
+      dummy.rotation.set(0, h.ry, 0);
+      dummy.scale.set(h.sx, 1, h.sz);
+      dummy.updateMatrix();
+      hedgeInst.setMatrixAt(i, dummy.matrix);
+      if (h.flower) {
+        for (let k = 0; k < 4; k++) {
+          const off = -0.35 + (k / 3) * 0.7;
+          dummy.position.set(
+            h.x + (h.ry ? off * h.sz : 0),
+            1.02,
+            h.z + (h.ry ? 0 : off * h.sz)
+          );
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          flowerInst.setMatrixAt(flIdx, dummy.matrix);
+          flowerInst.setColorAt(flIdx, flwColors[flIdx % flwColors.length]);
+          flIdx++;
+        }
+      }
+    });
+    hedgeInst.instanceMatrix.needsUpdate = true;
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    scene.add(hedgeInst, flowerInst);
+  }
+
+  // -----------------------------------------------------------------------
+  // ARQUITECTURA URBANA VARIADA (Estilo Paseo de la Castellana / Madrid)
+  // -----------------------------------------------------------------------
+  const bldgMats = [
+    new THREE.MeshStandardMaterial({ map: makeFacadePaletteTexture(CONFIG.lighting, isDayMode ? "#94a3b8" : "#111827", "#cbe3f8"), roughness: 0.72, metalness: 0.35 }),
+    new THREE.MeshStandardMaterial({ map: makeFacadePaletteTexture(CONFIG.lighting, isDayMode ? "#c8b293" : "#26201f", "#e0f2fe"), roughness: 0.82, metalness: 0.14 }),
+    new THREE.MeshStandardMaterial({ map: makeFacadePaletteTexture(CONFIG.lighting, isDayMode ? "#7da1bf" : "#0e1a2e", "#bae6fd"), roughness: 0.38, metalness: 0.68 }),
+    new THREE.MeshStandardMaterial({ map: makeFacadePaletteTexture(CONFIG.lighting, isDayMode ? "#b58e76" : "#2b1f22", "#fef3c7"), roughness: 0.85, metalness: 0.12 })
+  ];
+  const roofCapMat = new THREE.MeshStandardMaterial({ color: isDayMode ? 0x64748b : 0x1e293b, roughness: 0.8 });
+  const arcadeGlowMat = new THREE.MeshBasicMaterial({ color: isDayMode ? 0x93c5fd : 0xfde68a, transparent: true, opacity: isDayMode ? 0.38 : 0.62 });
+
+  const cityBlocks = [
+    // Oeste (detrás de la Castellana, dejando despejado el corredor de cámara Ciudad)
+    [-228, -152, 34, 72, 32, 0], [-232, -96, 30, 96, 30, 2], [-228, -42, 34, 114, 34, 2],
+    [-230,  16, 32, 68, 28, 1], [-228,  66, 30, 56, 28, 3], [-228, 168, 34, 48, 28, 1],
+    // Norte (detrás del parking y Avenida Concha Espina)
+    [-120, -210, 44, 78, 30, 1], [-52, -214, 40, 96, 32, 2], [20, -210, 46, 68, 28, 3],
+    [92, -206, 38, 102, 30, 2], [164, -198, 42, 72, 30, 0],
+    // Este (detrás de parking Este y Parque Bernabéu)
+    [226, -120, 32, 82, 30, 2], [228, -56, 30, 90, 28, 1], [226, 12, 32, 64, 28, 3],
+    [226,  68, 30, 52, 28, 1]
+  ];
+  // Bloques Sur solo si no hay corte transversal (y manteniendo libre x>80,z>110 para cámara Aérea)
+  if (!isCutaway) {
+    cityBlocks.push(
+      [-115, 178, 42, 54, 28, 1], [-54, 182, 40, 62, 28, 3], [8, 180, 44, 48, 28, 0]
+    );
+  }
+  cityBlocks.forEach((bp, idx) => {
+    const [bx, bz, bw, bh, bd, mIdx] = bp;
+    const bm = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bldgMats[mIdx % bldgMats.length]);
+    bm.position.set(bx, bh / 2 - 0.5, bz);
+    bm.castShadow = true;
     scene.add(bm);
+
+    // Ático escalonado y antena en azotea
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.68, 4.2, bd * 0.66), roofCapMat);
+    cap.position.set(bx, bh + 1.4, bz);
+    scene.add(cap);
+    if (bh > 82) {
+      const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.35, 12, 5), poleMat);
+      ant.position.set(bx, bh + 9.2, bz);
+      scene.add(ant);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.55, 6, 6), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+      beacon.position.set(bx, bh + 15.2, bz);
+      scene.add(beacon);
+    }
+
+    // Bajos comerciales iluminados a pie de calle (hacia el estadio)
+    if (Math.abs(bz) < 170) {
+      const arc = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.88, 4.8), arcadeGlowMat);
+      if (bx < -180) { arc.rotation.y = Math.PI / 2; arc.position.set(bx + bw / 2 + 0.08, 2.4, bz); }
+      else if (bx > 180) { arc.rotation.y = -Math.PI / 2; arc.position.set(bx - bw / 2 - 0.08, 2.4, bz); }
+      else { arc.position.set(bx, 2.4, bz > 0 ? bz - bd / 2 - 0.08 : bz + bd / 2 + 0.08); if (bz > 0) arc.rotation.y = Math.PI; }
+      scene.add(arc);
+    }
+
+    // Valla publicitaria luminosa en edificios emblemáticos
+    if (idx === 1 || idx === 6 || idx === 9) {
+      const bbMat = new THREE.MeshBasicMaterial({
+        map: makeRoadSignTexture(
+          idx === 1 ? "MADRID · CAPITAL" : (idx === 6 ? "TOUR BERNABÉU" : "ESTADIO 365"),
+          idx === 1 ? "BIENVENIDOS AL ESTADIO" : (idx === 6 ? "ABIERTO TODOS LOS DÍAS" : "EVENTOS Y CONCIERTOS"),
+          idx === 1 ? "#0f172a" : "#1e1b4b",
+          "#fbbf24"
+        )
+      });
+      const bb = new THREE.Mesh(new THREE.PlaneGeometry(20, 6.2), bbMat);
+      if (bx < -180) { bb.rotation.y = Math.PI / 2; bb.position.set(bx + bw / 2 + 0.2, bh * 0.68, bz); }
+      else { bb.position.set(bx, bh * 0.72, bz + bd / 2 + 0.2); }
+      scene.add(bb);
+    }
   });
 
   // -----------------------------------------------------------------------
-  // ENTORNO VIVO REAL: Parkings con autos/autobuses, locales y peatones
-  // (Todo ubicado en laterales/trasera para no tapar el corte del hipogeo)
+  // ESTACIONAMIENTOS + TRÁFICO URBANO ANIMADO (Coches, Taxis y Autobuses EMT)
   // -----------------------------------------------------------------------
   const parkTex = makeParkingLotTexture();
-  const parkMat = new THREE.MeshStandardMaterial({
-    map: parkTex, roughness: 0.9, metalness: 0.05
-  });
+  const parkMat = new THREE.MeshStandardMaterial({ map: parkTex, roughness: 0.9, metalness: 0.05 });
   const lotConfigs = [
-    { x: 158, z: -26, w: 46, d: 88, ry: Math.PI / 2 },  // Lateral Este
-    { x: -18, z: -136, w: 96, d: 40, ry: 0 }             // Zona Norte/Trasera
+    { x: 174, z: -56, w: 42, d: 82, ry: Math.PI / 2 },  // Lateral Este (sobre Padre Damián)
+    { x: -16, z: -160, w: 98, d: 38, ry: 0 }            // Zona Norte (detrás de Concha Espina)
   ];
   const carSpots = [];
   lotConfigs.forEach(lot => {
@@ -1638,8 +2348,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     asphalt.receiveShadow = true;
     scene.add(asphalt);
 
-    // Caseta y barrera de control de acceso
-    const boothX = lot.ry === 0 ? lot.x - lot.w / 2 + 3.5 : lot.x - 19;
+    const boothX = lot.ry === 0 ? lot.x - lot.w / 2 + 3.5 : lot.x - 17;
     const boothZ = lot.ry === 0 ? lot.z + 2.5 : lot.z + lot.d / 2 - 4;
     const booth = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 3.0, 3.2),
@@ -1654,24 +2363,34 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     bar.position.set(boothX + 4.2, 1.4, boothZ);
     scene.add(bar);
 
-    // Coordenadas ordenadas de autos en dos filas
+    // Tótem luminoso "P" de parking con plazas libres
+    const pSignPole = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 5.2, 6), poleMat);
+    pSignPole.position.set(boothX - 2.0, 2.5, boothZ + 2.2);
+    scene.add(pSignPole);
+    const pSign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 2.4, 0.45),
+      new THREE.MeshBasicMaterial({ map: makeRoadSignTexture("P PARKING", "LIBRE: 24", "#0369a1", "#e0f2fe") })
+    );
+    pSign.position.set(boothX - 2.0, 5.8, boothZ + 2.2);
+    scene.add(pSign);
+
     const isRot = lot.ry !== 0;
     const rows = [-1, 1];
-    const countAlong = 11;
+    const countAlong = 10;
     for (let rIdx = 0; rIdx < rows.length; rIdx++) {
       for (let k = 0; k < countAlong; k++) {
-        if (rand() < 0.12) continue; // algunas plazas libres realistas
+        if (rand() < 0.14) continue;
         const offAlong = -0.41 + (k / (countAlong - 1)) * 0.82;
         if (isRot) {
           carSpots.push({
-            x: lot.x + rows[rIdx] * 13.5,
+            x: lot.x + rows[rIdx] * 12.2,
             z: lot.z + offAlong * lot.d,
             ry: rows[rIdx] < 0 ? 0 : Math.PI
           });
         } else {
           carSpots.push({
             x: lot.x + offAlong * lot.w,
-            z: lot.z + rows[rIdx] * 11.8,
+            z: lot.z + rows[rIdx] * 11.2,
             ry: rows[rIdx] < 0 ? Math.PI / 2 : -Math.PI / 2
           });
         }
@@ -1679,67 +2398,128 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
   });
 
-  // Flota de autos estilizados en THREE.InstancedMesh (~75–85 vehículos)
-  const carCount = carSpots.length;
-  if (carCount > 0) {
-    const carBodyInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(4.4, 1.05, 2.0),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.6, roughness: 0.35 }),
-      carCount
-    );
-    const carCabinInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(2.35, 0.85, 1.75),
-      new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.7, roughness: 0.2 }),
-      carCount
-    );
-    const carHeadInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.18, 0.25, 1.55),
-      new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0xe2e8f0 : 0xfef08a }),
-      carCount
-    );
-    const carTailInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.18, 0.24, 1.55),
-      new THREE.MeshBasicMaterial({ color: CONFIG.lighting === C.LIGHTING_DAY ? 0x991b1b : 0xef4444 }),
-      carCount
-    );
-    const carColors = [
-      new THREE.Color(0xf8fafc), new THREE.Color(0x1f2937), new THREE.Color(0x3b82f6),
-      new THREE.Color(0x94a3b8), new THREE.Color(0xdc2626), new THREE.Color(0x475569),
-      new THREE.Color(0x0f172a), new THREE.Color(0xca8a04)
-    ];
-    carSpots.forEach((sp, i) => {
-      dummy.position.set(sp.x, 0.45, sp.z);
-      dummy.rotation.set(0, sp.ry, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      carBodyInst.setMatrixAt(i, dummy.matrix);
-      carBodyInst.setColorAt(i, carColors[i % carColors.length]);
-
-      dummy.position.set(sp.x - Math.cos(sp.ry) * 0.25, 1.3, sp.z + Math.sin(sp.ry) * 0.25);
-      dummy.updateMatrix();
-      carCabinInst.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(sp.x + Math.cos(sp.ry) * 2.22, 0.48, sp.z - Math.sin(sp.ry) * 2.22);
-      dummy.updateMatrix();
-      carHeadInst.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(sp.x - Math.cos(sp.ry) * 2.22, 0.48, sp.z + Math.sin(sp.ry) * 2.22);
-      dummy.updateMatrix();
-      carTailInst.setMatrixAt(i, dummy.matrix);
+  // Tráfico móvil por las avenidas (InstancedMesh)
+  const trafficCars = [];
+  for (let ti = 0; ti < 10; ti++) {
+    const northBound = ti < 5;
+    trafficCars.push({
+      axis: "z",
+      laneX: northBound ? -136.5 : -159.5,
+      pos: -180 + ((ti % 5) / 5) * 360,
+      dir: northBound ? -1 : 1,
+      speed: 11 + rand() * 5,
+      isTaxi: ti === 2 || ti === 7,
+      ry: northBound ? Math.PI / 2 : -Math.PI / 2
     });
-    carBodyInst.instanceMatrix.needsUpdate = true;
-    if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
-    carCabinInst.instanceMatrix.needsUpdate = true;
-    carHeadInst.instanceMatrix.needsUpdate = true;
-    carTailInst.instanceMatrix.needsUpdate = true;
-    scene.add(carBodyInst, carCabinInst, carHeadInst, carTailInst);
+  }
+  for (let ti = 0; ti < 8; ti++) {
+    const eastBound = ti < 4;
+    trafficCars.push({
+      axis: "x",
+      laneZ: eastBound ? -118.5 : -129.5,
+      pos: -195 + ((ti % 4) / 4) * 390,
+      dir: eastBound ? 1 : -1,
+      speed: 10 + rand() * 4.5,
+      isTaxi: ti === 1,
+      ry: eastBound ? 0 : Math.PI
+    });
+  }
+  for (let ti = 0; ti < 4; ti++) {
+    trafficCars.push({
+      axis: "z",
+      laneX: ti < 2 ? 142.5 : 133.5,
+      pos: -160 + (ti % 2) * 180,
+      dir: ti < 2 ? -1 : 1,
+      speed: 9.5 + rand() * 3,
+      isTaxi: ti === 0,
+      ry: ti < 2 ? Math.PI / 2 : -Math.PI / 2
+    });
+  }
+  if (!isCutaway) {
+    for (let ti = 0; ti < 4; ti++) {
+      trafficCars.push({
+        axis: "x",
+        laneZ: ti < 2 ? 126.5 : 117.5,
+        pos: -180 + (ti % 2) * 185,
+        dir: ti < 2 ? 1 : -1,
+        speed: 9.0 + rand() * 3,
+        isTaxi: ti === 3,
+        ry: ti < 2 ? 0 : Math.PI
+      });
+    }
   }
 
-  // Autobuses de equipos / tour cerca del acceso principal (Castellana)
+  const totalCars = carSpots.length + trafficCars.length;
+  let carBodyInst = null, carCabinInst = null, carHeadInst = null, carTailInst = null;
+  const carPalette = [
+    new THREE.Color(0xf8fafc), new THREE.Color(0x1f2937), new THREE.Color(0x3b82f6),
+    new THREE.Color(0x94a3b8), new THREE.Color(0xdc2626), new THREE.Color(0x475569),
+    new THREE.Color(0x0f172a), new THREE.Color(0xca8a04)
+  ];
+  if (totalCars > 0) {
+    carBodyInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(4.4, 1.05, 2.0),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0.58, roughness: 0.34 }),
+      totalCars
+    );
+    carCabinInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.35, 0.85, 1.75),
+      new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.72, roughness: 0.2 }),
+      totalCars
+    );
+    carHeadInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.18, 0.26, 1.55),
+      new THREE.MeshBasicMaterial({ color: isDayMode ? 0xe2e8f0 : 0xfef08a }),
+      totalCars
+    );
+    carTailInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.18, 0.24, 1.55),
+      new THREE.MeshBasicMaterial({ color: isDayMode ? 0x991b1b : 0xef4444 }),
+      totalCars
+    );
+  }
+  function placeCarInstance(idx, x, z, ry, col) {
+    if (!carBodyInst) return;
+    dummy.position.set(x, 0.45, z);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    carBodyInst.setMatrixAt(idx, dummy.matrix);
+    if (col) carBodyInst.setColorAt(idx, col);
+
+    dummy.position.set(x - Math.cos(ry) * 0.25, 1.3, z + Math.sin(ry) * 0.25);
+    dummy.updateMatrix();
+    carCabinInst.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(x + Math.cos(ry) * 2.22, 0.48, z - Math.sin(ry) * 2.22);
+    dummy.updateMatrix();
+    carHeadInst.setMatrixAt(idx, dummy.matrix);
+
+    dummy.position.set(x - Math.cos(ry) * 2.22, 0.48, z + Math.sin(ry) * 2.22);
+    dummy.updateMatrix();
+    carTailInst.setMatrixAt(idx, dummy.matrix);
+  }
+  if (totalCars > 0) {
+    carSpots.forEach((sp, i) => placeCarInstance(i, sp.x, sp.z, sp.ry, carPalette[i % carPalette.length]));
+    trafficCars.forEach((tc, ti) => {
+      const idx = carSpots.length + ti;
+      const col = tc.isTaxi ? new THREE.Color(0xfacc15) : carPalette[(ti + 2) % carPalette.length];
+      const cx = tc.axis === "x" ? tc.pos : tc.laneX;
+      const cz = tc.axis === "z" ? tc.pos : tc.laneZ;
+      placeCarInstance(idx, cx, cz, tc.ry, col);
+    });
+    [carBodyInst, carCabinInst, carHeadInst, carTailInst].forEach(m => {
+      m.instanceMatrix.needsUpdate = true;
+      scene.add(m);
+    });
+    if (carBodyInst.instanceColor) carBodyInst.instanceColor.needsUpdate = true;
+  }
+
+  // Autobuses de equipos y autobús urbano EMT
   [
     { x: -120, z: -62, color: 0xf8fafc, stripe: 0xfbbf24 },
     { x: -120, z: -84, color: 0x1e3a8a, stripe: 0x38bdf8 },
-    { x:  142, z:  42, color: 0xe2e8f0, stripe: 0x1d4ed8 }
+    { x:  146, z:  -6, color: 0x0284c7, stripe: 0xf8fafc }
   ].forEach(bs => {
     const bus = new THREE.Group();
     const body = new THREE.Mesh(
@@ -1747,10 +2527,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       new THREE.MeshStandardMaterial({ color: bs.color, metalness: 0.45, roughness: 0.38 })
     );
     body.position.y = 1.85;
-    const stripe = new THREE.Mesh(
-      new THREE.BoxGeometry(3.28, 0.5, 11.8),
-      new THREE.MeshBasicMaterial({ color: bs.stripe })
-    );
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.28, 0.5, 11.8), new THREE.MeshBasicMaterial({ color: bs.stripe }));
     stripe.position.y = 1.35;
     const win = new THREE.Mesh(
       new THREE.BoxGeometry(3.26, 1.25, 10.6),
@@ -1762,50 +2539,81 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     scene.add(bus);
   });
 
-  // Locales comerciales, tiendas y kioscos en la explanada perimetral
+  // -----------------------------------------------------------------------
+  // LOCALES COMERCIALES, METRO, FARMACIA, KIOSCO PRENSA Y MOBILIARIO URBANO
+  // -----------------------------------------------------------------------
   const shops = [
-    { name: "TIENDA OFICIAL", x: -108, z: -56, w: 18, d: 8, ry: Math.PI / 2, bg: "#0f2c66", acc: "#fbbf24", umbrellas: false },
-    { name: "TAQUILLAS",      x: -108, z:  54, w: 16, d: 7, ry: Math.PI / 2, bg: "#1e293b", acc: "#38bdf8", umbrellas: false },
-    { name: "FOOD MARKET",    x:   56, z: -96, w: 20, d: 8, ry: 0,           bg: "#7c2d12", acc: "#f59e0b", umbrellas: true },
-    { name: "CAFÉ BERNABÉU",  x:  -52, z: -96, w: 16, d: 8, ry: 0,           bg: "#14532d", acc: "#fde047", umbrellas: true },
-    { name: "MERCHANDISING",  x:  114, z: -52, w: 16, d: 7, ry: -Math.PI / 2, bg: "#4c1d95", acc: "#e879f9", umbrellas: false }
+    { name: "TIENDA OFICIAL RM", sub: "CAMISETAS · TOUR", x: -108, z: -56, w: 20, d: 8.5, ry: Math.PI / 2, bg: "#0f2c66", acc: "#fbbf24", stripe: "#1d4ed8", umbrellas: false },
+    { name: "TAQUILLAS",         sub: "ENTRADAS · ABONOS", x: -108, z:  54, w: 17, d: 7.5, ry: Math.PI / 2, bg: "#1e293b", acc: "#38bdf8", stripe: "#0284c7", umbrellas: false },
+    { name: "FOOD MARKET",       sub: "TAPAS · BURGERS",   x:   56, z: -96, w: 22, d: 8.5, ry: 0,           bg: "#7c2d12", acc: "#f59e0b", stripe: "#b45309", umbrellas: true },
+    { name: "CAFÉ BERNABÉU",     sub: "CAFÉ · BRUNCH",     x:  -52, z: -96, w: 18, d: 8.0, ry: 0,           bg: "#14532d", acc: "#fde047", stripe: "#15803d", umbrellas: true },
+    { name: "TAPAS & SKY BAR",   sub: "RESTAURANTE",       x:    4, z: -96, w: 18, d: 8.0, ry: 0,           bg: "#451a03", acc: "#fb923c", stripe: "#9a3412", umbrellas: true },
+    { name: "MERCHANDISING",     sub: "SOUVENIRS",         x:  114, z: -56, w: 16, d: 7.5, ry: -Math.PI / 2, bg: "#4c1d95", acc: "#e879f9", stripe: "#7e22ce", umbrellas: false },
+    { name: "MUSEO TOUR",        sub: "15 COPAS DE EUROPA", x: 114, z:  48, w: 17, d: 7.5, ry: -Math.PI / 2, bg: "#172554", acc: "#fde047", stripe: "#1e3a8a", umbrellas: false },
+    { name: "FARMACIA 24H",      sub: "ÓPTICA · SALUD",    x: -175, z: -102, w: 15, d: 7.5, ry: 0,          bg: "#064e3b", acc: "#4ade80", stripe: "#10b981", umbrellas: false, pharmacy: true },
+    { name: "HELADERÍA",         sub: "ARTESANAL · CAFÉ",  x: -175, z:  82, w: 14, d: 7.0, ry: Math.PI / 2, bg: "#831843", acc: "#f9a8d4", stripe: "#be185d", umbrellas: true }
   ];
-  const shopWallMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.35 });
+  if (!isCutaway) {
+    shops.push(
+      { name: "FAN ZONE PUB", sub: "PANTALLAS GIGANTES", x: -46, z: 96, w: 18, d: 7.5, ry: Math.PI, bg: "#1e1b4b", acc: "#38bdf8", stripe: "#312e81", umbrellas: true },
+      { name: "KIOSCO PRENSA", sub: "DIARIOS · AGUA",    x:  52, z: 96, w: 12, d: 6.2, ry: Math.PI, bg: "#065f46", acc: "#fde047", stripe: "#047857", umbrellas: false }
+    );
+  }
+
+  const shopWallMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.62, metalness: 0.32 });
   const glassGlowMat = new THREE.MeshBasicMaterial({
-    color: CONFIG.lighting === C.LIGHTING_DAY ? 0xcbe3f7 : 0xfde68a,
-    transparent: true, opacity: CONFIG.lighting === C.LIGHTING_DAY ? 0.65 : 0.78
+    color: isDayMode ? 0xcbe3f7 : 0xfde68a,
+    transparent: true, opacity: isDayMode ? 0.68 : 0.82
   });
-  const awningMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
   const umbrellaMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 });
+  const tableMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.72 });
 
   shops.forEach(sh => {
     const sg = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.BoxGeometry(sh.w, 5.2, sh.d), shopWallMat);
-    body.position.y = 2.6;
-    body.castShadow = true; body.receiveShadow = true;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(sh.w, 5.4, sh.d), shopWallMat);
+    body.position.y = 2.7; body.castShadow = true; body.receiveShadow = true;
     sg.add(body);
 
     const win = new THREE.Mesh(new THREE.PlaneGeometry(sh.w - 2.2, 2.8), glassGlowMat);
     win.position.set(0, 2.0, sh.d / 2 + 0.06);
     sg.add(win);
 
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(sh.w + 0.6, 0.35, 2.8), awningMat);
-    awning.position.set(0, 3.65, sh.d / 2 + 1.1);
-    awning.rotation.x = 0.22;
+    // Toldo a rayas procedural
+    const awnMat = new THREE.MeshStandardMaterial({
+      map: makeAwningStripeTexture(sh.stripe, "#f8fafc"), roughness: 0.72
+    });
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(sh.w + 0.6, 0.36, 3.0), awnMat);
+    awning.position.set(0, 3.68, sh.d / 2 + 1.25);
+    awning.rotation.x = 0.24;
     sg.add(awning);
 
-    const signMat = new THREE.MeshBasicMaterial({ map: makeShopSignTexture(sh.name, sh.bg, sh.acc) });
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(sh.w - 1.2, 1.55), signMat);
-    sign.position.set(0, 4.75, sh.d / 2 + 0.08);
+    const signMat = new THREE.MeshBasicMaterial({ map: makeShopSignTexture(sh.name, sh.bg, sh.acc, sh.sub) });
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(sh.w - 1.0, 1.78), signMat);
+    sign.position.set(0, 4.92, sh.d / 2 + 0.1);
     sg.add(sign);
 
+    // Cruz verde luminosa en Farmacia 24H
+    if (sh.pharmacy) {
+      const crossMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+      const ch = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.65, 0.35), crossMat);
+      ch.position.set(sh.w / 2 + 1.1, 4.2, sh.d / 2);
+      const cv = new THREE.Mesh(new THREE.BoxGeometry(0.65, 2.2, 0.35), crossMat);
+      cv.position.set(sh.w / 2 + 1.1, 4.2, sh.d / 2);
+      sg.add(ch, cv);
+    }
+
+    // Terrazas con sombrillas, mesas y sillas
     if (sh.umbrellas) {
-      [-5.5, 0, 5.5].forEach(ux => {
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 2.8, 6), poleMat);
+      [-5.6, 0, 5.6].forEach(ux => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.8, 6), poleMat);
         pole.position.set(ux, 1.4, sh.d / 2 + 5.2);
-        const top = new THREE.Mesh(new THREE.ConeGeometry(2.1, 0.85, 8), umbrellaMat);
+        const top = new THREE.Mesh(new THREE.ConeGeometry(2.2, 0.85, 8), umbrellaMat);
         top.position.set(ux, 2.85, sh.d / 2 + 5.2);
-        sg.add(pole, top);
+        const table = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.12, 8), tableMat);
+        table.position.set(ux, 0.85, sh.d / 2 + 5.2);
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.85, 6), poleMat);
+        leg.position.set(ux, 0.42, sh.d / 2 + 5.2);
+        sg.add(pole, top, table, leg);
       });
     }
 
@@ -1814,54 +2622,213 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     scene.add(sg);
   });
 
-  // Público y peatones animados en la plaza exterior (THREE.InstancedMesh)
+  // Estación de Metro Madrid ("Santiago Bernabéu L10") con rombo luminoso
+  const metroGrp = new THREE.Group();
+  const metroRoof = new THREE.Mesh(
+    new THREE.BoxGeometry(10.5, 0.55, 6.2),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.72, roughness: 0.25 })
+  );
+  metroRoof.position.y = 3.8;
+  metroGrp.add(metroRoof);
+  [[-4.8, -2.6], [4.8, -2.6], [-4.8, 2.6], [4.8, 2.6]].forEach(p => {
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 3.8, 6), poleMat);
+    col.position.set(p[0], 1.9, p[1]);
+    metroGrp.add(col);
+  });
+  const metroGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(9.6, 2.6, 0.2),
+    new THREE.MeshBasicMaterial({ color: 0x1e3a8a, transparent: true, opacity: 0.55 })
+  );
+  metroGlass.position.set(0, 1.3, -2.6);
+  metroGrp.add(metroGlass);
+  const metroPole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 7.6, 6), poleMat);
+  metroPole.position.set(-5.6, 3.8, 0);
+  metroGrp.add(metroPole);
+  const metroDiamondMat = new THREE.MeshBasicMaterial({
+    map: makeMetroDiamondTexture(), transparent: true, side: THREE.DoubleSide
+  });
+  const metroDiamond = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 4.4), metroDiamondMat);
+  metroDiamond.position.set(-5.6, 8.2, 0);
+  metroDiamond.rotation.y = Math.PI / 2;
+  metroGrp.add(metroDiamond);
+  metroGrp.position.set(-122, -0.25, -4);
+  metroGrp.rotation.y = Math.PI / 2;
+  scene.add(metroGrp);
+
+  // Marquesina de autobús EMT + bancada de bicis eléctricas BiciMAD
+  const busStop = new THREE.Group();
+  const bsRoof = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.25, 8.5), new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7 }));
+  bsRoof.position.y = 3.0;
+  const bsBack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.8, 8.2), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 }));
+  bsBack.position.set(1.1, 1.4, 0);
+  const bsSign = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.5, 1.2), new THREE.MeshBasicMaterial({ map: makeRoadSignTexture("EMT", "L14·L27·L150", "#1d4ed8", "#f8fafc") }));
+  bsSign.position.set(-0.9, 3.6, 4.6);
+  busStop.add(bsRoof, bsBack, bsSign);
+  busStop.position.set(-127.5, -0.25, 32);
+  scene.add(busStop);
+
+  // Bancos de madera en el Parque Bernabéu y plaza Oeste
+  const benchCoords = [
+    [164, 30, 0], [186, 30, 0], [164, 62, 0], [186, 62, 0],
+    [-122, -26, Math.PI / 2], [-122, 22, Math.PI / 2],
+    [-28, -90, 0], [28, -90, 0]
+  ];
+  const benchInst = new THREE.InstancedMesh(new THREE.BoxGeometry(3.2, 0.65, 1.0), tableMat, benchCoords.length);
+  benchCoords.forEach((bc, i) => {
+    dummy.position.set(bc[0], 0.35, bc[1]);
+    dummy.rotation.set(0, bc[2], 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    benchInst.setMatrixAt(i, dummy.matrix);
+  });
+  benchInst.instanceMatrix.needsUpdate = true;
+  scene.add(benchInst);
+
+  // -----------------------------------------------------------------------
+  // SEÑALÉTICA URBANA Y DEL ESTADIO (Semáforos animados, pórticos, mupis, puertas)
+  // -----------------------------------------------------------------------
+  const trafficLights = [];
+  function addTrafficLight(lx, lz, rotY, phaseOffset) {
+    const g = new THREE.Group();
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 6.2, 6), poleMat);
+    pole.position.y = 3.1;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.18, 0.18), poleMat);
+    arm.position.set(1.6, 5.9, 0);
+    const box = new THREE.Mesh(new THREE.BoxGeometry(0.75, 2.0, 0.55), new THREE.MeshStandardMaterial({ color: 0x111827 }));
+    box.position.set(3.2, 5.4, 0);
+    const rMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const yMat = new THREE.MeshBasicMaterial({ color: 0x3f3f46 });
+    const gMat = new THREE.MeshBasicMaterial({ color: 0x14532d });
+    const rB = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), rMat); rB.position.set(3.2, 6.0, 0.28);
+    const yB = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), yMat); yB.position.set(3.2, 5.4, 0.28);
+    const gB = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), gMat); gB.position.set(3.2, 4.8, 0.28);
+    g.add(pole, arm, box, rB, yB, gB);
+    g.position.set(lx, -0.25, lz);
+    g.rotation.y = rotY;
+    scene.add(g);
+    trafficLights.push({ rMat: rMat, yMat: yMat, gMat: gMat, phase: phaseOffset });
+  }
+  addTrafficLight(-130, -109, Math.PI, 0.0);
+  addTrafficLight(-165, -138, 0.0, 3.14);
+  addTrafficLight(127, -109, 0.0, 1.5);
+  if (!isCutaway) addTrafficLight(-130, 108, Math.PI, 2.2);
+
+  // Pórtico señalizador sobre Paseo de la Castellana
+  const gantry = new THREE.Group();
+  const gpL = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 9.6, 8), poleMat);
+  gpL.position.set(-18.5, 4.8, 0);
+  const gpR = gpL.clone(); gpR.position.x = 18.5;
+  const gBeam = new THREE.Mesh(new THREE.BoxGeometry(38, 0.7, 0.7), poleMat);
+  gBeam.position.set(0, 9.4, 0);
+  const gSignL = new THREE.Mesh(
+    new THREE.BoxGeometry(14.5, 3.2, 0.45),
+    new THREE.MeshBasicMaterial({ map: makeRoadSignTexture("ESTADIO BERNABÉU", "PUERTAS 1–4  →", "#0c4a6e", "#f8fafc") })
+  );
+  gSignL.position.set(-8.2, 9.6, 0.5);
+  const gSignR = new THREE.Mesh(
+    new THREE.BoxGeometry(13.5, 3.2, 0.45),
+    new THREE.MeshBasicMaterial({ map: makeRoadSignTexture("PASEO CASTELLANA", "PARKING P  ↑  ·  METRO", "#14532d", "#f8fafc") })
+  );
+  gSignR.position.set(8.2, 9.6, 0.5);
+  gantry.add(gpL, gpR, gBeam, gSignL, gSignR);
+  gantry.position.set(-148, -0.25, 22);
+  scene.add(gantry);
+
+  // Tótems / mupis informativos en la plaza con mini-plano
+  [
+    { x: -116, z: -12, ry: Math.PI / 2, title: "ESTADIO", lines: ["↑ PUERTAS 1–4", "← TIENDA OFICIAL", "→ TAQUILLAS", "↓ METRO L10"] },
+    { x:   28, z: -90, ry: 0,           title: "PLAZA NORTE", lines: ["↑ FOOD MARKET", "← CAFÉ BERNABÉU", "→ PARKING P", "↓ FAN ZONE"] },
+    { x:  124, z:  28, ry: -Math.PI / 2, title: "PARQUE E.", lines: ["→ ESTANQUE", "← MUSEO TOUR", "↑ PARKING ESTE", "↓ SALIDA"] }
+  ].forEach(tt => {
+    const tBox = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 5.2, 0.45),
+      new THREE.MeshBasicMaterial({ map: makeTotemMapTexture(tt.title, tt.lines, "#fbbf24") })
+    );
+    tBox.position.set(tt.x, 2.6, tt.z);
+    tBox.rotation.y = tt.ry;
+    scene.add(tBox);
+  });
+
+  // Arcos de señalética de Puertas del Estadio
+  const gates = [
+    { label: "PUERTA 1 · OESTE", sub: "ACCESO GENERAL", x: -102, z: -26, ry: Math.PI / 2 },
+    { label: "PUERTA 2 · NORTE", sub: "FONDO NORTE",    x:    0, z: -83, ry: Math.PI },
+    { label: "PUERTA 3 · ESTE",  sub: "MUSEO · TOUR",   x:  102, z: -26, ry: -Math.PI / 2 }
+  ];
+  if (!isCutaway) {
+    gates.push({ label: "PUERTA 4 · SUR", sub: "ACCESO VIP", x: 0, z: 83, ry: 0 });
+  }
+  gates.forEach(gt => {
+    const arch = new THREE.Group();
+    const p1 = new THREE.Mesh(new THREE.BoxGeometry(0.65, 5.4, 0.65), poleMat); p1.position.set(-4.6, 2.7, 0);
+    const p2 = p1.clone(); p2.position.x = 4.6;
+    const hdr = new THREE.Mesh(
+      new THREE.BoxGeometry(10.0, 2.0, 0.65),
+      new THREE.MeshBasicMaterial({ map: makeRoadSignTexture(gt.label, gt.sub, "#0f2c66", "#fde047") })
+    );
+    hdr.position.set(0, 5.6, 0);
+    arch.add(p1, p2, hdr);
+    arch.position.set(gt.x, -0.25, gt.z);
+    arch.rotation.y = gt.ry;
+    scene.add(arch);
+  });
+
+  // -----------------------------------------------------------------------
+  // HINCHAS Y PEATONES EXTERIORES (Caminando orientados, filas, bufandas y banderas)
+  // -----------------------------------------------------------------------
   const pedData = [];
-  const targetPeds = isCutaway ? 150 : 220;
+  const extFlagData = [];
+  const targetPeds = isCutaway ? 200 : 320;
   for (let i = 0; i < targetPeds; i++) {
-    let px = 0, pz = 0, isWalker = false, axis = 0, span = 0, speed = 0;
-    if (i < 95) {
-      // Caminando por el Paseo de la Castellana y aceras perimetrales
+    let px = 0, pz = 0, isWalker = false, axis = 0, span = 0, speed = 0, fanRole = "crowd";
+    if (i < 110) {
       isWalker = true;
+      fanRole = "walker";
       axis = i % 2;
       if (axis === 0) {
-        px = -128 + (rand() - 0.5) * 8;
-        pz = -125 + rand() * 250;
-        span = 36 + rand() * 28;
+        px = -127.6 + (rand() - 0.5) * 2.2;
+        pz = -120 + rand() * 240;
+        span = 34 + rand() * 26;
       } else {
-        px = -95 + rand() * 190;
-        pz = -92 + (rand() - 0.5) * 10;
-        span = 26 + rand() * 24;
+        px = -90 + rand() * 180;
+        pz = -92 + (rand() - 0.5) * 8;
+        span = 26 + rand() * 22;
       }
-      speed = (rand() > 0.5 ? 1 : -1) * (2.2 + rand() * 2.4);
-    } else if (i < 165) {
-      // Agrupados frente a las tiendas, kioscos y terrazas
+      speed = 0.22 + rand() * 0.16;
+    } else if (i < 195) {
+      // Colas ordenadas frente a tiendas, taquillas, metro y food market
       const sh = shops[i % shops.length];
+      const qIdx = Math.floor(i / shops.length) % 6;
+      const sideX = Math.sin(sh.ry);
+      const sideZ = Math.cos(sh.ry);
+      px = sh.x + sideX * (sh.d / 2 + 2.8 + qIdx * 1.45) + (rand() - 0.5) * 1.6;
+      pz = sh.z + sideZ * (sh.d / 2 + 2.8 + qIdx * 1.45) + (rand() - 0.5) * 1.6;
+      fanRole = "queue";
+    } else if (i < 260) {
+      // Fan zones exteriores animando con bufandas/banderas
+      const zone = i % 2 === 0 ? { x: -116, z: 12 } : { x: -18, z: -98 };
       const ang = rand() * Math.PI * 2;
-      const rad = 5.5 + rand() * 8.5;
-      px = sh.x + Math.cos(ang) * rad;
-      pz = sh.z + Math.sin(ang) * rad;
-      isWalker = false;
+      const rad = 2.0 + rand() * 9.5;
+      px = zone.x + Math.cos(ang) * rad;
+      pz = zone.z + Math.sin(ang) * rad;
+      fanRole = "cheering";
+      if (i % 4 === 0) extFlagData.push({ x: px, z: pz, phase: rand() * 6.28, colorIdx: i % 3 });
     } else {
-      // Flujo alrededor de las puertas del estadio (respetando el hueco frontal)
-      const u = rand();
-      const ang = isCutaway ? (Math.PI + u * Math.PI) : (u * Math.PI * 2);
-      const rx = 101 + rand() * 12;
-      const rz = 78 + rand() * 11;
-      px = rx * Math.cos(ang);
-      pz = rz * Math.sin(ang);
-      isWalker = false;
+      // Visitantes paseando por el Parque Bernabéu y bulevar Oeste
+      px = i % 3 === 0 ? (-182 + (rand() - 0.5) * 12) : (156 + rand() * 34);
+      pz = i % 3 === 0 ? (-70 + rand() * 130) : (12 + rand() * 66);
+      if (Math.hypot(px - parkCenter.x, pz - parkCenter.z) < 13.0) px += 14.0;
+      fanRole = "park";
     }
-    if (isCutaway && pz > 34 && Math.abs(px) < 92) continue;
+    if (isCutaway && pz > 34 && Math.abs(px) < 96) continue;
     pedData.push({
-      bx: px, bz: pz, isWalker: isWalker, axis: axis,
-      span: span, speed: speed, phase: rand() * Math.PI * 2,
-      scale: 0.88 + rand() * 0.24
+      bx: px, bz: pz, isWalker: isWalker, axis: axis, span: span, speed: speed,
+      role: fanRole, phase: rand() * Math.PI * 2, scale: 0.88 + rand() * 0.24
     });
   }
 
   const pedCount = pedData.length;
-  let pedBodyInst = null;
-  let pedHeadInst = null;
+  let pedBodyInst = null, pedHeadInst = null;
   if (pedCount > 0) {
     pedBodyInst = new THREE.InstancedMesh(
       new THREE.CylinderGeometry(0.32, 0.36, 1.32, 6),
@@ -1874,8 +2841,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       pedCount
     );
     const pedPalette = [
-      new THREE.Color(0xf8fafc), new THREE.Color(0x1d4ed8), new THREE.Color(0x0f172a),
-      new THREE.Color(0xe11d48), new THREE.Color(0xfbbf24), new THREE.Color(0x64748b),
+      new THREE.Color(0xf8fafc), new THREE.Color(0xf8fafc), new THREE.Color(0x1d4ed8),
+      new THREE.Color(0x0f172a), new THREE.Color(0xfbbf24), new THREE.Color(0xe11d48),
       new THREE.Color(0x0ea5e9), new THREE.Color(0xdbeafe)
     ];
     pedData.forEach((pd, i) => {
@@ -1885,7 +2852,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       dummy.updateMatrix();
       pedBodyInst.setMatrixAt(i, dummy.matrix);
       pedBodyInst.setColorAt(i, pedPalette[i % pedPalette.length]);
-
       dummy.position.set(pd.bx, 1.54 * pd.scale, pd.bz);
       dummy.updateMatrix();
       pedHeadInst.setMatrixAt(i, dummy.matrix);
@@ -1895,6 +2861,130 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     pedHeadInst.instanceMatrix.needsUpdate = true;
     scene.add(pedBodyInst, pedHeadInst);
   }
+
+  // Banderas / bufandas ondeando en las Fan Zones exteriores
+  let extFlagInst = null;
+  if (extFlagData.length > 0) {
+    extFlagInst = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1.5, 0.9),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
+      extFlagData.length
+    );
+    const flagCols = [new THREE.Color(0xf8fafc), new THREE.Color(0x38bdf8), new THREE.Color(0xfbbf24)];
+    extFlagData.forEach((fd, i) => {
+      extFlagInst.setColorAt(i, flagCols[fd.colorIdx % flagCols.length]);
+      const pMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 3.2, 5), poleMat);
+      pMesh.position.set(fd.x, 1.6, fd.z);
+      scene.add(pMesh);
+    });
+    if (extFlagInst.instanceColor) extFlagInst.instanceColor.needsUpdate = true;
+    scene.add(extFlagInst);
+  }
+
+  // -----------------------------------------------------------------------
+  // ANIMALES: Bandada de aves en vuelo, palomas en la plaza, patos en estanque,
+  // perros paseando y ardillas en el parque
+  // -----------------------------------------------------------------------
+  // (1) Bandada de aves volando sobre la ciudad y el estadio abierto
+  const birdCount = 34;
+  const birdData = [];
+  const birdWingL = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1.15, 0.08, 0.42),
+    new THREE.MeshBasicMaterial({ color: isDayMode ? 0xf8fafc : 0xe2e8f0 }),
+    birdCount
+  );
+  const birdWingR = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1.15, 0.08, 0.42),
+    new THREE.MeshBasicMaterial({ color: isDayMode ? 0xf1f5f9 : 0xcbd5e1 }),
+    birdCount
+  );
+  for (let i = 0; i < birdCount; i++) {
+    birdData.push({
+      radius: 48 + rand() * 115,
+      alt: 58 + rand() * 34,
+      speed: 0.16 + rand() * 0.14,
+      phase: rand() * Math.PI * 2,
+      centerX: i < 18 ? 0 : 120,
+      centerZ: i < 18 ? 0 : 10,
+      flapSpeed: 6.5 + rand() * 3.0
+    });
+  }
+  scene.add(birdWingL, birdWingR);
+
+  // (2) Palomas picoteando por la plaza y el Parque Bernabéu
+  const pigeonData = [];
+  const pigeonCoords = [
+    [-118, -10], [-119, -8], [-117, -9], [-121, 14], [-120, 15.5],
+    [162, 42], [163, 44], [161, 45], [186, 48], [185, 49.5],
+    [-46, -86], [-45, -85], [52, -86], [53, -84]
+  ];
+  const pigeonInst = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.28, 6, 6),
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 }),
+    pigeonCoords.length
+  );
+  pigeonCoords.forEach((pc, i) => {
+    pigeonData.push({ bx: pc[0], bz: pc[1], phase: rand() * 6.28 });
+  });
+  scene.add(pigeonInst);
+
+  // (3) Patos nadando en el estanque del Parque Bernabéu
+  const duckCount = 8;
+  const duckData = [];
+  const duckBodyInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.85, 0.38, 0.52),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 }),
+    duckCount
+  );
+  const duckHeadInst = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.22, 6, 6),
+    new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 }),
+    duckCount
+  );
+  const duckColors = [new THREE.Color(0xf8fafc), new THREE.Color(0x92400e), new THREE.Color(0xfef3c7), new THREE.Color(0x78350f)];
+  for (let i = 0; i < duckCount; i++) {
+    duckData.push({
+      rx: 3.4 + (i % 4) * 1.45,
+      rz: 2.8 + (i % 4) * 1.25,
+      speed: (i % 2 === 0 ? 1 : -1) * (0.28 + rand() * 0.14),
+      phase: (i / duckCount) * Math.PI * 2
+    });
+    duckBodyInst.setColorAt(i, duckColors[i % duckColors.length]);
+  }
+  if (duckBodyInst.instanceColor) duckBodyInst.instanceColor.needsUpdate = true;
+  scene.add(duckBodyInst, duckHeadInst);
+
+  // (4) Perros paseando por la Castellana y el Parque Bernabéu (rutas despejadas)
+  const dogData = [
+    { x: -127.2, z: 24, axis: "z", span: 16, speed: 0.24, phase: 0.4, color: 0xd97706 },
+    { x: -127.2, z: -32, axis: "z", span: 16, speed: 0.25, phase: 2.1, color: 0xf8fafc },
+    { x: -179, z: -18, axis: "z", span: 28, speed: 0.20, phase: 1.2, color: 0x78350f },
+    { x: 162, z: 24, axis: "x", span: 12, speed: 0.30, phase: 0.9, color: 0xca8a04 },
+    { x: 168, z: 72, axis: "x", span: 14, speed: 0.26, phase: 3.5, color: 0x1f2937 },
+    { x: -18, z: -88, axis: "x", span: 22, speed: 0.24, phase: 1.8, color: 0xb45309 }
+  ];
+  const dogGroups = dogData.map(dd => {
+    const dg = new THREE.Group();
+    const dMat = new THREE.MeshStandardMaterial({ color: dd.color, roughness: 0.85 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.48, 0.42), dMat); body.position.y = 0.45;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.34), dMat); head.position.set(0.54, 0.72, 0);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.12, 0.12), dMat); tail.position.set(-0.62, 0.62, 0); tail.rotation.z = 0.55;
+    dg.add(body, head, tail);
+    scene.add(dg);
+    return { group: dg, tail: tail, data: dd };
+  });
+
+  // (5) Ardillas jugueteando cerca de los árboles del parque
+  const squirrelData = [
+    { bx: 160, bz: 15, phase: 0.3 }, { bx: 189, bz: 16, phase: 1.9 },
+    { bx: 160, bz: 75, phase: 2.7 }, { bx: -179, bz: 10, phase: 4.1 }
+  ];
+  const squirrelInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.45, 0.30, 0.25),
+    new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.85 }),
+    squirrelData.length
+  );
+  scene.add(squirrelInst);
 
   // -----------------------------------------------------------------------
   // BÓVEDA SUBTERRÁNEA DEL HIPOGEO ULTRADETALLADA
@@ -2236,9 +3326,16 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       cover.position.set(tObj.homeX, -0.14, isCutaway ? zSlide - PITCH_WID * 0.21 : zSlide);
     }
 
-    // Mostrar jugadores solo cuando el césped está en superficie
+    // Mostrar jugadores y HUD de partido solo cuando el césped está en superficie
     if (matchGroup) {
       matchGroup.visible = p < 8.0;
+    }
+    const showMatchHud = Boolean(matchGroup && p < 8.0);
+    if (btnFollowBall) btnFollowBall.style.display = showMatchHud ? "inline-flex" : "none";
+    if (hudMatchPill) hudMatchPill.classList.toggle("visible", showMatchHud);
+    if (!showMatchHud && followBall) {
+      followBall = false;
+      if (btnFollowBall) btnFollowBall.classList.remove("active-gold");
     }
   }
 
@@ -2271,51 +3368,550 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // -----------------------------------------------------------------------
-  // Mejora 4: Cinemática de Partido (Fútbol: 22 jugadores + balón animado)
+  // SIMULACIÓN REALISTA DE PARTIDO: Física del balón + IA táctica por jugadas
+  // (22 jugadores + árbitro + 2 jueces de línea + fotógrafos + stewards)
   // -----------------------------------------------------------------------
   let matchGroup = null;
   let ballMesh = null;
+  let ballShadowMesh = null;
+  let carrierRingMesh = null;
+  let ballTrailLine = null;
+  let ballTrailPositions = null;
+  const BALL_TRAIL_LEN = 22;
+  const BALL_RADIUS = 0.36;
+  const GRAVITY = 15.5;
   const playersAnim = [];
+  let refObj = null;
+  let linesmen = [];
+
+  // Estado del partido / FSM
+  const matchState = {
+    homeScore: 2,
+    awayScore: 0,
+    phase: "KICKOFF",       // KICKOFF, DRIBBLE, FLIGHT, SHOT, GOAL, SAVE, RESET
+    eventLabel: "SAQUE",
+    playIdx: 0,
+    stepIdx: 0,
+    timer: 0,
+    flightDur: 1.0,
+    carrierIdx: 9,
+    fromIdx: 9,
+    toIdx: 5,
+    startPos: new THREE.Vector3(0, BALL_RADIUS, 0),
+    targetPos: new THREE.Vector3(0, BALL_RADIUS, 0),
+    ballPos: new THREE.Vector3(0, BALL_RADIUS, 0),
+    ballVel: new THREE.Vector3(0, 0, 0),
+    loftHeight: 0,
+    goalFlashTimer: 0,
+    keeperDiveDir: 0
+  };
+
+  // Playbook de jugadas reales de fútbol (Home = 0..10 ataca hacia +X)
+  // 0:GK 1:RB 2:RCB 3:LCB 4:LB 5:CDM 6:RCM 7:LCM 8:RW 9:ST 10:LW
+  const MATCH_PLAYBOOK = [
+    // Jugada 1: Construcción izquierda → centro al área → remate ¡GOOOL!
+    [
+      { type: "pass",   from: 9, to: 5,  dur: 0.85, label: "SAQUE" },
+      { type: "pass",   from: 5, to: 3,  dur: 0.90, label: "POSESIÓN" },
+      { type: "pass",   from: 3, to: 4,  dur: 1.05, label: "SALIDA" },
+      { type: "dribble", who: 4, tx: -6, tz: -24, dur: 1.6, label: "CONDUCCIÓN" },
+      { type: "pass",   from: 4, to: 7,  dur: 0.90, label: "PASE" },
+      { type: "pass",   from: 7, to: 10, dur: 1.15, loft: 1.4, label: "AL ESPACIO" },
+      { type: "dribble", who: 10, tx: 37, tz: -22, dur: 2.0, label: "DESBORDE" },
+      { type: "pass",   from: 10, to: 9, dur: 1.20, loft: 4.8, tx: 38, tz: 1.2, label: "CENTRO" },
+      { type: "shot",   from: 9, tx: 53.6, ty: 1.45, tz: 1.95, dur: 0.72, outcome: "GOAL", label: "REMATE" }
+    ],
+    // Jugada 2: Tiki-taka interior → balón filtrado → atajada del portero
+    [
+      { type: "pass",   from: 9, to: 6,  dur: 0.85, label: "SAQUE" },
+      { type: "pass",   from: 6, to: 5,  dur: 0.75, label: "TOQUE" },
+      { type: "pass",   from: 5, to: 2,  dur: 0.85, label: "POSESIÓN" },
+      { type: "pass",   from: 2, to: 1,  dur: 0.95, label: "BANDA DER." },
+      { type: "dribble", who: 1, tx: -2, tz: 22, dur: 1.4, label: "AVANCE" },
+      { type: "pass",   from: 1, to: 6,  dur: 0.85, label: "PARED" },
+      { type: "pass",   from: 6, to: 8,  dur: 1.10, tx: 29, tz: 15, label: "FILTRADO" },
+      { type: "dribble", who: 8, tx: 36, tz: 10, dur: 1.2, label: "DIAGONAL" },
+      { type: "shot",   from: 8, tx: 49.0, ty: 1.10, tz: -1.8, dur: 0.62, outcome: "SAVE", label: "DISPARO" }
+    ],
+    // Jugada 3: Cambio de orientación largo → recorte → gol raso ajustado
+    [
+      { type: "pass",   from: 0, to: 3,  dur: 0.90, label: "EN CORTO" },
+      { type: "pass",   from: 3, to: 5,  dur: 0.80, label: "CONSTRUCCIÓN" },
+      { type: "dribble", who: 5, tx: -4, tz: -2, dur: 1.4, label: "CONDUCCIÓN" },
+      { type: "pass",   from: 5, to: 8,  dur: 1.45, loft: 5.8, tx: 22, tz: 23, label: "CAMBIO BANDA" },
+      { type: "dribble", who: 8, tx: 38, tz: 19, dur: 1.6, label: "DESBORDE" },
+      { type: "pass",   from: 8, to: 6,  dur: 0.95, tx: 31, tz: 5.5, label: "PASE ATRÁS" },
+      { type: "shot",   from: 6, tx: 53.6, ty: 0.72, tz: -2.25, dur: 0.74, outcome: "GOAL", label: "GOLAZO" }
+    ],
+    // Jugada 4: Combinación central → tiro lejano → estirada del portero
+    [
+      { type: "pass",   from: 9, to: 7,  dur: 0.82, label: "SAQUE" },
+      { type: "pass",   from: 7, to: 5,  dur: 0.78, label: "TIKI-TAKA" },
+      { type: "pass",   from: 5, to: 6,  dur: 0.78, label: "TIKI-TAKA" },
+      { type: "pass",   from: 6, to: 9,  dur: 0.92, tx: 24, tz: -3, label: "ENTRE LÍNEAS" },
+      { type: "dribble", who: 9, tx: 31, tz: -2, dur: 1.25, label: "REGATES" },
+      { type: "shot",   from: 9, tx: 49.0, ty: 1.55, tz: 2.0, dur: 0.68, outcome: "SAVE", label: "VOLEA" }
+    ]
+  ];
+
+  const HOME_BASE = [
+    [-48.5, 0], [-28, 22], [-32, 8], [-32, -8], [-28, -22],
+    [-16, 0], [-6, 14], [-6, -14], [16, 20], [24, 0], [16, -20]
+  ];
+  const AWAY_BASE = [
+    [49.0, 0], [32, -21], [35, -7], [35, 7], [32, 21],
+    [13, -19], [10, -7], [10, 7], [13, 19], [-10, -8], [-10, 8]
+  ];
+
+  const ballRollAxis = new THREE.Vector3();
+  const ballRollQuat = new THREE.Quaternion();
+  const worldUp = new THREE.Vector3(0, 1, 0);
+
   if (CONFIG.scenario === C.SCENARIO_FOOTBALL && !CONFIG.showConcertStage) {
     matchGroup = new THREE.Group();
-    const homeKit = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 });
-    const awayKit = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.55 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe5b899, roughness: 0.7 });
+    const homeKit = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.50 });
+    const homeGkKit = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.50 });
+    const awayKit = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.50 });
+    const awayGkKit = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.50 });
+    const shortsWhite = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 });
+    const shortsDark = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe5b899, roughness: 0.68 });
     const shadowDiscMat = new THREE.MeshBasicMaterial({ color: 0x052e16, transparent: true, opacity: 0.38 });
 
-    const homeForm = [
-      [-46, 0], [-30, -18], [-32, -6], [-32, 6], [-30, 18],
-      [-12, -14], [-14, 0], [-12, 14], [12, -16], [16, 0], [12, 16]
-    ];
-    const awayForm = [
-      [46, 0], [30, -18], [32, -6], [32, 6], [30, 18],
-      [14, -18], [10, -5], [10, 5], [14, 18], [-6, -8], [-6, 8]
-    ];
-
-    function spawnPlayer(px, pz, kitMat, phase) {
+    function spawnAthleticPlayer(px, pz, kitMat, shortMat, team, idx) {
       const pg = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 1.35, 8), kitMat);
-      body.position.y = 0.85;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), skinMat);
-      head.position.y = 1.78;
-      const sh = new THREE.Mesh(new THREE.CircleGeometry(0.62, 10), shadowDiscMat);
-      sh.rotation.x = -Math.PI / 2; sh.position.y = 0.05;
-      pg.add(body, head, sh);
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, 0.24), skinMat);
+      legL.position.set(0, 0.36, -0.18);
+      const legR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.72, 0.24), skinMat);
+      legR.position.set(0, 0.36, 0.18);
+      const shorts = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.68), shortMat);
+      shorts.position.y = 0.78;
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.74, 0.72), kitMat);
+      torso.position.y = 1.28;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 8), skinMat);
+      head.position.y = 1.88;
+      const sh = new THREE.Mesh(new THREE.CircleGeometry(0.68, 12), shadowDiscMat);
+      sh.rotation.x = -Math.PI / 2; sh.position.y = 0.04;
+      pg.add(legL, legR, shorts, torso, head, sh);
       pg.position.set(px, 0, pz);
       matchGroup.add(pg);
-      playersAnim.push({ group: pg, bx: px, bz: pz, phase: phase });
+      return {
+        group: pg, legL: legL, legR: legR, torso: torso,
+        bx: px, bz: pz, x: px, z: pz, tx: px, tz: pz,
+        team: team, idx: idx, phase: idx * 0.75, speed: 0
+      };
     }
-    homeForm.forEach((p, idx) => spawnPlayer(p[0], p[1], homeKit, idx * 0.7));
-    awayForm.forEach((p, idx) => spawnPlayer(p[0], p[1], awayKit, idx * 0.8 + 1.5));
 
+    HOME_BASE.forEach((p, idx) => {
+      playersAnim.push(spawnAthleticPlayer(p[0], p[1], idx === 0 ? homeGkKit : homeKit, shortsWhite, "home", idx));
+    });
+    AWAY_BASE.forEach((p, idx) => {
+      playersAnim.push(spawnAthleticPlayer(p[0], p[1], idx === 0 ? awayGkKit : awayKit, shortsDark, "away", idx + 11));
+    });
+
+    // Árbitro principal (camiseta amarilla neón, pantalón negro)
+    const refKit = new THREE.MeshStandardMaterial({ color: 0xeaff00, roughness: 0.5 });
+    refObj = spawnAthleticPlayer(-8, -10, refKit, shortsDark, "ref", 99);
+
+    // 2 Jueces de línea en las bandas con banderín naranja
+    const flagMat = new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide });
+    [-35.4, 35.4].forEach((lz, li) => {
+      const lm = spawnAthleticPlayer(20, lz, refKit, shortsDark, "lm", 90 + li);
+      const fp = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.36), flagMat);
+      fp.position.set(0.35, 1.82, 0.35);
+      lm.group.add(fp);
+      linesmen.push(lm);
+    });
+
+    // Pelota con textura hexagonal clásica + sombra dinámica + estela sutil
     ballMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.32, 12, 12),
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+      new THREE.SphereGeometry(BALL_RADIUS, 16, 14),
+      new THREE.MeshStandardMaterial({ map: makeSoccerBallTexture(), roughness: 0.34, metalness: 0.05 })
     );
-    ballMesh.position.set(0, 0.34, 0);
+    ballMesh.position.set(0, BALL_RADIUS, 0);
+    ballMesh.castShadow = true;
     matchGroup.add(ballMesh);
 
+    ballShadowMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(0.58, 12),
+      new THREE.MeshBasicMaterial({ color: 0x052e16, transparent: true, opacity: 0.45, depthWrite: false })
+    );
+    ballShadowMesh.rotation.x = -Math.PI / 2;
+    ballShadowMesh.position.set(0, 0.06, 0);
+    matchGroup.add(ballShadowMesh);
+
+    carrierRingMesh = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 1.05, 20),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+    );
+    carrierRingMesh.rotation.x = -Math.PI / 2;
+    carrierRingMesh.position.set(0, 0.07, 0);
+    matchGroup.add(carrierRingMesh);
+
+    ballTrailPositions = new Float32Array(BALL_TRAIL_LEN * 3);
+    const trailGeo = new THREE.BufferGeometry();
+    trailGeo.setAttribute("position", new THREE.BufferAttribute(ballTrailPositions, 3));
+    ballTrailLine = new THREE.Line(
+      trailGeo,
+      new THREE.LineBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.68 })
+    );
+    matchGroup.add(ballTrailLine);
+
+    // Personal de campo: stewards en chaleco neón, fotógrafos con trípodes,
+    // recoge-pelotas y mesa del cuarto árbitro
+    const stewardMat = new THREE.MeshStandardMaterial({ color: 0xa3e635, roughness: 0.6 });
+    const camBlackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45 });
+    for (let sx = -44; sx <= 44; sx += 22) {
+      [-36.5, 36.5].forEach(sz => {
+        if (isCutaway && sz > 0) return;
+        const stw = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 1.45, 6), stewardMat);
+        stw.position.set(sx, 0.72, sz);
+        const hd = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 6), skinMat);
+        hd.position.set(sx, 1.65, sz);
+        matchGroup.add(stw, hd);
+      });
+    }
+    [-55.2, 55.2].forEach(fx => {
+      [-14, -9, 9, 14].forEach(fz => {
+        const pg = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.1, 0.55), camBlackMat);
+        pg.position.set(fx, 0.55, fz);
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 0.85, 6), camBlackMat);
+        lens.rotation.z = Math.PI / 2;
+        lens.position.set(fx > 0 ? fx - 0.55 : fx + 0.55, 0.92, fz);
+        matchGroup.add(pg, lens);
+      });
+    });
+    // Mesa del cuarto árbitro entre banquillos
+    const fourthDesk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 1.0), camBlackMat);
+    fourthDesk.position.set(0, 0.5, -PITCH_WID / 2 - 2.6);
+    const subBoard = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.55, 0.12), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    subBoard.position.set(0, 1.45, -PITCH_WID / 2 - 2.6);
+    matchGroup.add(fourthDesk, subBoard);
+
     scene.add(matchGroup);
+    hudMatchPill.classList.add("visible");
+    btnFollowBall.style.display = "inline-flex";
+  }
+
+  function resetBallTrailAt(x, y, z) {
+    if (!ballTrailPositions) return;
+    for (let i = 0; i < BALL_TRAIL_LEN; i++) {
+      ballTrailPositions[i * 3] = x;
+      ballTrailPositions[i * 3 + 1] = y;
+      ballTrailPositions[i * 3 + 2] = z;
+    }
+    ballTrailLine.geometry.attributes.position.needsUpdate = true;
+  }
+
+  function startMatchStep(playIdx, stepIdx) {
+    const play = MATCH_PLAYBOOK[playIdx % MATCH_PLAYBOOK.length];
+    const step = play[stepIdx];
+    matchState.playIdx = playIdx % MATCH_PLAYBOOK.length;
+    matchState.stepIdx = stepIdx;
+    matchState.timer = 0;
+    matchState.eventLabel = step.label || "EN JUEGO";
+    matchState.keeperDiveDir = 0;
+
+    if (step.type === "dribble") {
+      matchState.phase = "DRIBBLE";
+      matchState.carrierIdx = step.who;
+      matchState.flightDur = step.dur;
+      playersAnim[step.who].tx = step.tx;
+      playersAnim[step.who].tz = step.tz;
+    } else if (step.type === "pass") {
+      matchState.phase = "FLIGHT";
+      matchState.fromIdx = step.from;
+      matchState.toIdx = step.to;
+      matchState.flightDur = step.dur;
+      matchState.loftHeight = step.loft || 0.35;
+      const kicker = playersAnim[step.from];
+      const recv = playersAnim[step.to];
+      const rtx = step.tx !== undefined ? step.tx : recv.x;
+      const rtz = step.tz !== undefined ? step.tz : recv.z;
+      recv.tx = rtx; recv.tz = rtz;
+      matchState.startPos.set(kicker.x, BALL_RADIUS, kicker.z);
+      matchState.targetPos.set(rtx, BALL_RADIUS, rtz);
+      if (ballTrailLine) ballTrailLine.material.color.setHex(step.loft > 2.5 ? 0x38bdf8 : 0xf8fafc);
+    } else if (step.type === "shot") {
+      matchState.phase = "SHOT";
+      matchState.fromIdx = step.from;
+      matchState.flightDur = step.dur;
+      matchState.loftHeight = Math.max(0.25, step.ty * 0.45);
+      const kicker = playersAnim[step.from];
+      matchState.startPos.set(kicker.x, BALL_RADIUS, kicker.z);
+      matchState.targetPos.set(step.tx, step.ty, step.tz);
+      matchState.keeperDiveDir = step.tz >= 0 ? 1 : -1;
+      if (ballTrailLine) ballTrailLine.material.color.setHex(0xfbbf24);
+    }
+    hudMatchEvEl.textContent = matchState.eventLabel;
+    hudMatchPill.classList.remove("goal");
+  }
+
+  function updateMatchSimulation(dt, t) {
+    if (!matchGroup || !matchGroup.visible || playersAnim.length === 0) return;
+
+    const prevX = matchState.ballPos.x;
+    const prevY = matchState.ballPos.y;
+    const prevZ = matchState.ballPos.z;
+    matchState.timer += dt;
+
+    if (matchState.phase === "KICKOFF") {
+      matchState.ballPos.set(0, BALL_RADIUS, 0);
+      matchState.carrierIdx = 9;
+      matchState.eventLabel = "SAQUE CENTRO";
+      if (matchState.timer >= 1.1) {
+        startMatchStep(matchState.playIdx, 0);
+      }
+    } else if (matchState.phase === "DRIBBLE") {
+      const p = playersAnim[matchState.carrierIdx];
+      const u = clamp(matchState.timer / matchState.flightDur, 0, 1);
+      const dx = p.tx - p.x;
+      const dz = p.tz - p.z;
+      const dist = Math.hypot(dx, dz);
+      const move = Math.min(dist, dt * 11.5);
+      if (dist > 0.05) {
+        p.x += (dx / dist) * move;
+        p.z += (dz / dist) * move;
+        p.group.rotation.y = Math.atan2(-dz, dx);
+        p.speed = 1.0;
+      } else {
+        p.speed = 0.0;
+      }
+      const fwdX = Math.cos(p.group.rotation.y);
+      const fwdZ = -Math.sin(p.group.rotation.y);
+      matchState.ballPos.set(
+        p.x + fwdX * 1.05,
+        BALL_RADIUS + Math.abs(Math.sin(t * 7.5)) * 0.14,
+        p.z + fwdZ * 1.05
+      );
+      if (u >= 1.0) {
+        const play = MATCH_PLAYBOOK[matchState.playIdx];
+        if (matchState.stepIdx + 1 < play.length) startMatchStep(matchState.playIdx, matchState.stepIdx + 1);
+      }
+    } else if (matchState.phase === "FLIGHT" || matchState.phase === "SHOT") {
+      const u = clamp(matchState.timer / matchState.flightDur, 0, 1);
+      const bx = matchState.startPos.x + (matchState.targetPos.x - matchState.startPos.x) * u;
+      const bz = matchState.startPos.z + (matchState.targetPos.z - matchState.startPos.z) * u;
+      const baseY = matchState.startPos.y + (matchState.targetPos.y - matchState.startPos.y) * u;
+      const arcY = 4.0 * matchState.loftHeight * u * (1.0 - u);
+      matchState.ballPos.set(bx, Math.max(BALL_RADIUS, baseY + arcY), bz);
+
+      // Receptor corre hacia el punto de entrega
+      if (matchState.phase === "FLIGHT") {
+        const recv = playersAnim[matchState.toIdx];
+        const rx = recv.tx - recv.x;
+        const rz = recv.tz - recv.z;
+        const rd = Math.hypot(rx, rz);
+        if (rd > 0.2) {
+          const mv = Math.min(rd, dt * 10.5);
+          recv.x += (rx / rd) * mv; recv.z += (rz / rd) * mv;
+          recv.group.rotation.y = Math.atan2(-rz, rx);
+          recv.speed = 1.0;
+        }
+      }
+
+      if (u >= 1.0) {
+        const play = MATCH_PLAYBOOK[matchState.playIdx];
+        const step = play[matchState.stepIdx];
+        if (matchState.phase === "SHOT") {
+          if (step.outcome === "GOAL") {
+            matchState.phase = "GOAL";
+            matchState.timer = 0;
+            matchState.homeScore += 1;
+            matchState.eventLabel = "¡GOOOL!";
+            matchState.goalFlashTimer = 3.2;
+            hudScoreEl.textContent = "RMA " + matchState.homeScore + " - " + matchState.awayScore + " RIV";
+            hudMatchEvEl.textContent = "¡GOOOL DE REAL MADRID!";
+            hudMatchPill.classList.add("goal");
+            matchState.ballVel.set(-1.6, 0.0, (rand() - 0.5) * 1.4);
+          } else {
+            matchState.phase = "SAVE";
+            matchState.timer = 0;
+            matchState.eventLabel = "ATAJADA";
+            hudMatchEvEl.textContent = "¡PARADÓN DEL PORTERO!";
+            matchState.ballVel.set(-6.5, 2.8, matchState.keeperDiveDir * 5.2);
+          }
+        } else {
+          matchState.carrierIdx = matchState.toIdx;
+          if (matchState.stepIdx + 1 < play.length) startMatchStep(matchState.playIdx, matchState.stepIdx + 1);
+        }
+      }
+    } else if (matchState.phase === "GOAL") {
+      // Balón cae y se frena dentro de la red
+      matchState.ballPos.x = clamp(matchState.ballPos.x + matchState.ballVel.x * dt, 52.8, 54.1);
+      matchState.ballPos.z = clamp(matchState.ballPos.z + matchState.ballVel.z * dt, -3.2, 3.2);
+      matchState.ballVel.y -= GRAVITY * dt;
+      matchState.ballPos.y += matchState.ballVel.y * dt;
+      if (matchState.ballPos.y < BALL_RADIUS) {
+        matchState.ballPos.y = BALL_RADIUS;
+        matchState.ballVel.y = Math.abs(matchState.ballVel.y) * 0.38;
+        matchState.ballVel.x *= 0.86;
+        matchState.ballVel.z *= 0.86;
+      }
+      if (matchState.timer >= 3.2) {
+        matchState.phase = "RESET";
+        matchState.timer = 0;
+        matchState.eventLabel = "REINICIO";
+        hudMatchEvEl.textContent = "SAQUE DE CENTRO";
+        hudMatchPill.classList.remove("goal");
+        resetBallTrailAt(0, BALL_RADIUS, 0);
+      }
+    } else if (matchState.phase === "SAVE") {
+      matchState.ballVel.y -= GRAVITY * dt;
+      matchState.ballPos.addScaledVector(matchState.ballVel, dt);
+      if (matchState.ballPos.y < BALL_RADIUS) {
+        matchState.ballPos.y = BALL_RADIUS;
+        matchState.ballVel.y = Math.abs(matchState.ballVel.y) * 0.48;
+        matchState.ballVel.x *= 0.92;
+        matchState.ballVel.z *= 0.92;
+      }
+      if (matchState.timer >= 2.2) {
+        matchState.phase = "RESET";
+        matchState.timer = 0;
+        matchState.eventLabel = "TRANSICIÓN";
+        hudMatchEvEl.textContent = "REPOSICIÓN";
+        resetBallTrailAt(0, BALL_RADIUS, 0);
+      }
+    } else if (matchState.phase === "RESET") {
+      matchState.ballPos.set(0, BALL_RADIUS, 0);
+      matchState.carrierIdx = 9;
+      if (matchState.timer >= 2.0) {
+        matchState.playIdx = (matchState.playIdx + 1) % MATCH_PLAYBOOK.length;
+        startMatchStep(matchState.playIdx, 0);
+      }
+    }
+
+    if (matchState.goalFlashTimer > 0) matchState.goalFlashTimer = Math.max(0, matchState.goalFlashTimer - dt);
+
+    // Actualizar posición, sombra y rotación física del balón
+    ballMesh.position.copy(matchState.ballPos);
+    const dvx = matchState.ballPos.x - prevX;
+    const dvy = matchState.ballPos.y - prevY;
+    const dvz = matchState.ballPos.z - prevZ;
+    const spdXZ = Math.hypot(dvx, dvz);
+    if (spdXZ > 0.0005) {
+      ballRollAxis.set(dvz, 0, -dvx).normalize();
+      ballRollQuat.setFromAxisAngle(ballRollAxis, spdXZ / BALL_RADIUS);
+      ballMesh.quaternion.premultiply(ballRollQuat);
+    }
+
+    if (ballShadowMesh) {
+      ballShadowMesh.position.set(matchState.ballPos.x, 0.06, matchState.ballPos.z);
+      const hNorm = clamp((matchState.ballPos.y - BALL_RADIUS) / 6.5, 0, 1);
+      const shSc = 1.0 - hNorm * 0.55;
+      ballShadowMesh.scale.set(shSc, shSc, 1);
+      ballShadowMesh.material.opacity = 0.45 * (1.0 - hNorm * 0.65);
+    }
+
+    if (carrierRingMesh) {
+      const showRing = (matchState.phase === "DRIBBLE" || matchState.phase === "KICKOFF");
+      carrierRingMesh.visible = showRing;
+      if (showRing) {
+        const cp = playersAnim[matchState.carrierIdx];
+        carrierRingMesh.position.set(cp.x, 0.07, cp.z);
+        const pulse = 0.92 + 0.14 * Math.sin(t * 6.0);
+        carrierRingMesh.scale.set(pulse, pulse, 1);
+      }
+    }
+
+    if (ballTrailPositions && (matchState.phase === "FLIGHT" || matchState.phase === "SHOT" || matchState.phase === "DRIBBLE")) {
+      for (let i = BALL_TRAIL_LEN - 1; i > 0; i--) {
+        ballTrailPositions[i * 3] = ballTrailPositions[(i - 1) * 3];
+        ballTrailPositions[i * 3 + 1] = ballTrailPositions[(i - 1) * 3 + 1];
+        ballTrailPositions[i * 3 + 2] = ballTrailPositions[(i - 1) * 3 + 2];
+      }
+      ballTrailPositions[0] = matchState.ballPos.x;
+      ballTrailPositions[1] = matchState.ballPos.y;
+      ballTrailPositions[2] = matchState.ballPos.z;
+      ballTrailLine.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // IA de acompañamiento para los 22 jugadores + porteros
+    const ballXShift = matchState.ballPos.x * 0.28;
+    const ballZShift = matchState.ballPos.z * 0.16;
+    playersAnim.forEach((p, idx) => {
+      const isHome = p.team === "home";
+      const isKeeper = (idx === 0 || idx === 11);
+      const isActive = (matchState.phase === "DRIBBLE" && idx === matchState.carrierIdx) ||
+                       (matchState.phase === "FLIGHT" && idx === matchState.toIdx);
+
+      if (matchState.phase === "RESET") {
+        const targetBase = isHome ? HOME_BASE[idx] : AWAY_BASE[idx - 11];
+        const dx = targetBase[0] - p.x;
+        const dz = targetBase[1] - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.2) {
+          const mv = Math.min(d, dt * 11.0);
+          p.x += (dx / d) * mv; p.z += (dz / d) * mv;
+          p.group.rotation.y = Math.atan2(-dz, dx);
+          p.speed = 0.85;
+        } else { p.speed = 0; }
+      } else if (isKeeper) {
+        p.x = isHome ? -48.5 : 49.0;
+        const targetZ = clamp(matchState.ballPos.z * 0.42, -2.8, 2.8);
+        p.z += (targetZ - p.z) * Math.min(1, dt * 4.2);
+        p.group.rotation.y = isHome ? 0 : Math.PI;
+        if (!isHome && (matchState.phase === "SHOT" || matchState.phase === "SAVE") && matchState.keeperDiveDir !== 0) {
+          p.group.rotation.x = THREE.MathUtils.lerp(p.group.rotation.x, -matchState.keeperDiveDir * 0.92, Math.min(1, dt * 9));
+          p.group.position.y = Math.sin(clamp(matchState.timer / 0.65, 0, 1) * Math.PI) * 0.7;
+        } else {
+          p.group.rotation.x = THREE.MathUtils.lerp(p.group.rotation.x, 0, Math.min(1, dt * 6));
+          p.group.position.y = 0;
+        }
+        p.speed = 0.25;
+      } else if (!isActive) {
+        const base = isHome ? HOME_BASE[idx] : AWAY_BASE[idx - 11];
+        let goalX = base[0] + (isHome ? Math.max(-6, ballXShift * 0.9) : ballXShift * 0.75);
+        let goalZ = base[1] + ballZShift;
+        if (!isHome && matchState.ballPos.x > 10 && Math.hypot(base[0] - matchState.ballPos.x, base[1] - matchState.ballPos.z) < 22) {
+          goalX = (goalX * 0.6 + (matchState.ballPos.x + 2.8) * 0.4);
+          goalZ = (goalZ * 0.6 + matchState.ballPos.z * 0.4);
+        }
+        goalX = clamp(goalX, -44, 44);
+        goalZ = clamp(goalZ, -30, 30);
+        const dx = goalX - p.x;
+        const dz = goalZ - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.35) {
+          const mv = Math.min(d, dt * 6.8);
+          p.x += (dx / d) * mv; p.z += (dz / d) * mv;
+          p.speed = Math.min(1, d / 3.0);
+        } else {
+          p.speed = 0;
+        }
+        // Mirar siempre hacia el balón
+        p.group.rotation.y = Math.atan2(-(matchState.ballPos.z - p.z), matchState.ballPos.x - p.x);
+      }
+
+      p.group.position.x = p.x;
+      p.group.position.z = p.z;
+      const stride = p.speed > 0.12 ? Math.sin(t * 10.5 + p.phase) * 0.42 * p.speed : 0;
+      p.legL.rotation.z = stride;
+      p.legR.rotation.z = -stride;
+      if (matchState.phase === "GOAL" && isHome) {
+        p.group.position.y = Math.abs(Math.sin(t * 8.5 + p.phase)) * 0.65;
+      } else if (!isKeeper) {
+        p.group.position.y = 0;
+      }
+    });
+
+    // Árbitro y jueces de línea siguen la jugada real
+    if (refObj) {
+      const rtx = clamp(matchState.ballPos.x - 8, -38, 38);
+      const rtz = clamp(matchState.ballPos.z + (matchState.ballPos.z >= 0 ? -9 : 9), -26, 26);
+      refObj.x += (rtx - refObj.x) * Math.min(1, dt * 3.0);
+      refObj.z += (rtz - refObj.z) * Math.min(1, dt * 3.0);
+      refObj.group.position.set(refObj.x, 0, refObj.z);
+      refObj.group.rotation.y = Math.atan2(-(matchState.ballPos.z - refObj.z), matchState.ballPos.x - refObj.x);
+      const st = Math.sin(t * 8.0) * 0.25;
+      refObj.legL.rotation.z = st; refObj.legR.rotation.z = -st;
+    }
+    linesmen.forEach(lm => {
+      const ltx = clamp(matchState.ballPos.x + 8, -42, 42);
+      lm.x += (ltx - lm.x) * Math.min(1, dt * 3.8);
+      lm.group.position.set(lm.x, 0, lm.bz);
+      lm.group.rotation.y = matchState.ballPos.z >= lm.bz ? -Math.PI / 2 : Math.PI / 2;
+    });
   }
 
   applyHypogeumProgress(liveHypoPct);
@@ -2527,37 +4123,175 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   scene.add(buildBowlHalf(false));
   if (!isCutaway || facadeAlpha > 0.12) scene.add(buildBowlHalf(true));
 
+  // -----------------------------------------------------------------------
+  // GRADERÍO VIVO (~1.400 HINCHAS CON "LA OLA", BANDERAS, FLASHES,
+  // GALERÍA INTERIOR DE LOCALES, PALCOS VIP, TIFOS Y SEÑALÉTICA INTERIOR)
+  // -----------------------------------------------------------------------
   let crowdMesh = null;
+  let crowdData = [];
+  let intFlagInst = null;
+  let intFlagData = [];
+  let flashPoints = null;
   if (CONFIG.scenario !== C.SCENARIO_ENGINEERING) {
-    const crowdCount = isCutaway ? 280 : 520;
+    const crowdCount = isCutaway ? 560 : 1280;
     crowdMesh = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.95, 1.55, 0.95),
+      new THREE.BoxGeometry(0.95, 1.58, 0.95),
       new THREE.MeshBasicMaterial({ color: 0xffffff }),
       crowdCount
     );
-    const cPalette = [
-      new THREE.Color(0xf8fafc), new THREE.Color(0xdbeafe),
+    const homeCols = [
+      new THREE.Color(0xf8fafc), new THREE.Color(0xf8fafc), new THREE.Color(0xdbeafe),
       new THREE.Color(0x1d4ed8), new THREE.Color(0x0f2447), new THREE.Color(0xfbbf24)
     ];
+    const awayCols = [new THREE.Color(0x2563eb), new THREE.Color(0x1e40af), new THREE.Color(0x60a5fa), new THREE.Color(0xf43f5e)];
     for (let i = 0; i < crowdCount; i++) {
       const tier = i % 3;
       const u = rand();
       const ang = isCutaway ? (Math.PI + u * Math.PI) : (u * Math.PI * 2);
-      const f = 0.15 + rand() * 0.78;
+      const f = 0.12 + rand() * 0.80;
       const rx = [56 + 11 * f, 66.5 + 12.5 * f, 78.5 + 11.5 * f][tier];
       const rz = [38 + 10 * f, 47.5 + 10.5 * f, 57.5 + 10 * f][tier];
       const y = [1.2 + 10.5 * f, 13.5 + 12 * f, 27.5 + 11.5 * f][tier];
-      dummy.position.set(rx * Math.cos(ang), y, rz * Math.sin(ang));
+      const scY = 0.82 + rand() * 0.36;
+      const cx = rx * Math.cos(ang), cz = rz * Math.sin(ang);
+      crowdData.push({ x: cx, y: y, z: cz, ang: ang, scY: scY, phase: rand() * 6.28 });
+      dummy.position.set(cx, y, cz);
       dummy.rotation.set(0, -ang, 0);
-      dummy.scale.set(1, 0.85 + rand() * 0.35, 1);
+      dummy.scale.set(1, scY, 1);
       dummy.updateMatrix();
       crowdMesh.setMatrixAt(i, dummy.matrix);
-      crowdMesh.setColorAt(i, cPalette[Math.floor(rand() * cPalette.length)]);
+      // Sector visitante en una esquina alta
+      const isAwaySec = (tier === 2 && ang > 0.25 && ang < 0.85);
+      crowdMesh.setColorAt(i, isAwaySec ? awayCols[i % awayCols.length] : homeCols[i % homeCols.length]);
+      if (i % 28 === 0 && intFlagData.length < 46) {
+        intFlagData.push({ x: cx, y: y + 1.8, z: cz, ang: ang, phase: rand() * 6.28, col: i % 3 });
+      }
     }
     crowdMesh.instanceMatrix.needsUpdate = true;
     if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
     scene.add(crowdMesh);
+
+    // Banderas ondeando dentro de la grada (Grada de Animación / Fondos)
+    if (intFlagData.length > 0) {
+      intFlagInst = new THREE.InstancedMesh(
+        new THREE.PlaneGeometry(2.1, 1.3),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide }),
+        intFlagData.length
+      );
+      const ifCols = [new THREE.Color(0xf8fafc), new THREE.Color(0xfbbf24), new THREE.Color(0x38bdf8)];
+      intFlagData.forEach((fd, i) => intFlagInst.setColorAt(i, ifCols[fd.col % ifCols.length]));
+      if (intFlagInst.instanceColor) intFlagInst.instanceColor.needsUpdate = true;
+      scene.add(intFlagInst);
+    }
+
+    // Flashes de cámaras fotográficas en las gradas (especialmente al marcar gol)
+    const flashCount = 85;
+    const flashPos = new Float32Array(flashCount * 3);
+    for (let i = 0; i < flashCount; i++) {
+      const ang = isCutaway ? (Math.PI + rand() * Math.PI) : (rand() * Math.PI * 2);
+      const rx = 62 + rand() * 22, rz = 44 + rand() * 18;
+      flashPos[i * 3] = rx * Math.cos(ang);
+      flashPos[i * 3 + 1] = 6 + rand() * 30;
+      flashPos[i * 3 + 2] = rz * Math.sin(ang);
+    }
+    const fGeo = new THREE.BufferGeometry();
+    fGeo.setAttribute("position", new THREE.BufferAttribute(flashPos, 3));
+    flashPoints = new THREE.Points(
+      fGeo,
+      new THREE.PointsMaterial({ color: 0xffffff, size: 1.8, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    scene.add(flashPoints);
   }
+
+  // Galería interior (locales/kioscos dentro del estadio, palcos VIP, maceteros, tifos y señalética)
+  const intConcourseShops = [
+    { label: "BAR NORTE · SNACKS", ang: Math.PI * 1.25, bg: "#7c2d12", acc: "#fbbf24" },
+    { label: "TIENDA EXPRESS",     ang: Math.PI * 1.48, bg: "#0f2c66", acc: "#fde047" },
+    { label: "BEBIDA · POPCORN",   ang: Math.PI * 1.72, bg: "#1e1b4b", acc: "#38bdf8" },
+    { label: "MERCH · BUFANDAS",   ang: Math.PI * 1.90, bg: "#4c1d95", acc: "#e879f9" }
+  ];
+  if (!isCutaway) {
+    intConcourseShops.push(
+      { label: "BAR SUR · CAFÉ",   ang: Math.PI * 0.28, bg: "#14532d", acc: "#fde047" },
+      { label: "SNACKS · ASEOS",   ang: Math.PI * 0.68, bg: "#1e293b", acc: "#38bdf8" }
+    );
+  }
+  const intGlowMat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.85 });
+  intConcourseShops.forEach(ks => {
+    const kg = new THREE.Group();
+    const kx = 67.8 * Math.cos(ks.ang);
+    const kz = 48.6 * Math.sin(ks.ang);
+    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(8.5, 2.2, 2.6), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 }));
+    const counter = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 1.1), intGlowMat);
+    counter.position.set(0, -0.2, 1.35);
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(8.4, 1.05),
+      new THREE.MeshBasicMaterial({ map: makeShopSignTexture(ks.label, ks.bg, ks.acc) })
+    );
+    sign.position.set(0, 1.45, 1.35);
+    kg.add(kiosk, counter, sign);
+    kg.position.set(kx, 12.8, kz);
+    kg.lookAt(0, 12.8, 0);
+    scene.add(kg);
+
+    // Mini fila de aficionados en el anillo interior
+    for (let qi = -2; qi <= 2; qi += 1.3) {
+      const fan = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.30, 1.25, 6), new THREE.MeshBasicMaterial({ color: qi === 0 ? 0xf8fafc : 0x3b82f6 }));
+      fan.position.set(kx * 0.96 + Math.sin(ks.ang) * qi, 12.2, kz * 0.96 - Math.cos(ks.ang) * qi);
+      scene.add(fan);
+    }
+  });
+
+  // Palcos VIP acristalados y cabina de prensa + maceteros decorativos interiores
+  const skyboxAngs = [Math.PI * 1.32, Math.PI * 1.42, Math.PI * 1.52, Math.PI * 1.62, Math.PI * 1.72];
+  skyboxAngs.forEach((sa, si) => {
+    const sx = 79.6 * Math.cos(sa), sz = 58.6 * Math.sin(sa);
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(10.2, 2.8, 3.0),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0x78350f, emissiveIntensity: 0.55, transparent: true, opacity: 0.72, roughness: 0.25 })
+    );
+    box.position.set(sx, 27.6, sz);
+    box.lookAt(0, 27.6, 0);
+    scene.add(box);
+    // Maceteros ornamentales en la terraza VIP
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.55, 0.9, 6), stoneCurbMat);
+    pot.position.set(sx * 0.96, 26.8, sz * 0.96);
+    const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85, 0), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.85 }));
+    bush.position.set(sx * 0.96, 27.7, sz * 0.96);
+    scene.add(pot, bush);
+    if (si === 2) {
+      const pressSign = new THREE.Mesh(
+        new THREE.PlaneGeometry(9.6, 1.3),
+        new THREE.MeshBasicMaterial({ map: makeShopSignTexture("PRENSA · PALCO VIP", "#0f172a", "#fbbf24") })
+      );
+      pressSign.position.set(sx * 0.96, 29.8, sz * 0.96);
+      pressSign.lookAt(0, 29.8, 0);
+      scene.add(pressSign);
+    }
+  });
+
+  // Tifos / pancartas de hinchas y señalética de sectores + SALIDA emergencia
+  const intBanners = [
+    { text: "HALA MADRID  •  15 COPAS", ang: Math.PI * 1.5, rx: 56.2, rz: 38.2, y: 1.5, bg: "#0f2c66", fg: "#fde047", bd: "#f8fafc", w: 22 },
+    { text: "FONDO NORTE · SECTOR 101–120", ang: Math.PI, rx: 66.2, rz: 47.2, y: 13.6, bg: "#1e293b", fg: "#f8fafc", bd: "#38bdf8", w: 20 },
+    { text: "GRADA ESTE · SECTOR 201–224", ang: Math.PI * 1.82, rx: 66.2, rz: 47.2, y: 13.6, bg: "#0f172a", fg: "#fde047", bd: "#fbbf24", w: 18 },
+    { text: "SALIDA ↑  ·  ASEOS / WC", ang: Math.PI * 1.15, rx: 78.2, rz: 57.2, y: 27.4, bg: "#14532d", fg: "#ffffff", bd: "#4ade80", w: 16 }
+  ];
+  if (!isCutaway) {
+    intBanners.push(
+      { text: "FONDO SUR · GRADA ANIMACIÓN", ang: 0.0, rx: 66.2, rz: 47.2, y: 13.6, bg: "#0f2c66", fg: "#ffffff", bd: "#fbbf24", w: 22 },
+      { text: "REAL MADRID CF · BERNABÉU", ang: Math.PI * 0.5, rx: 56.2, rz: 38.2, y: 1.5, bg: "#f8fafc", fg: "#0f2c66", bd: "#1d4ed8", w: 24 }
+    );
+  }
+  intBanners.forEach(bn => {
+    const bm = new THREE.Mesh(
+      new THREE.PlaneGeometry(bn.w, 2.2),
+      new THREE.MeshBasicMaterial({ map: makeTifoBannerTexture(bn.text, bn.bg, bn.fg, bn.bd), side: THREE.DoubleSide })
+    );
+    bm.position.set(bn.rx * Math.cos(bn.ang), bn.y, bn.rz * Math.sin(bn.ang));
+    bm.lookAt(0, bn.y, 0);
+    scene.add(bm);
+  });
 
   // -----------------------------------------------------------------------
   // FACHADA METÁLICA CON LAMAS HORIZONTALES (THREE.InstancedMesh + bumpMap)
@@ -2723,9 +4457,20 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     } else {
       const secs = Math.floor((timeSec + 42) % 60);
       const secStr = secs < 10 ? "0" + secs : "" + secs;
-      boardCtx.fillStyle = "#f8fafc";
-      boardCtx.font = "bold 40px sans-serif";
-      boardCtx.fillText("REAL MADRID  2 - 0  RIVAL   •   78:" + secStr, 512, 66);
+      const isGoal = matchState && matchState.goalFlashTimer > 0;
+      if (isGoal) {
+        boardCtx.fillStyle = "#b45309";
+        boardCtx.fillRect(0, 0, 1024, 128);
+        boardCtx.fillStyle = "#fef08a";
+        boardCtx.font = "bold 52px sans-serif";
+        boardCtx.fillText("¡GOOOL!  REAL MADRID " + matchState.homeScore + " - " + matchState.awayScore, 512, 66);
+      } else {
+        boardCtx.fillStyle = "#f8fafc";
+        boardCtx.font = "bold 36px sans-serif";
+        const sc = matchState ? (matchState.homeScore + " - " + matchState.awayScore) : "2 - 0";
+        const ev = matchState ? matchState.eventLabel : "EN JUEGO";
+        boardCtx.fillText("REAL MADRID  " + sc + "  RIVAL  •  78:" + secStr + "  •  " + ev, 512, 66);
+      }
     }
     boardTex.needsUpdate = true;
   }
@@ -2764,7 +4509,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     { text: "Hipogeo N1–N6 (-6.5 a -27.5 m)", pos: new THREE.Vector3(0, -16, 18), cls: "uv" },
     { text: "Cercha Norte (+48 m)", pos: new THREE.Vector3(0, 49.5, -24), cls: "" },
     { text: "Cercha Sur (+48 m)", pos: new THREE.Vector3(0, 49.5, 24), cls: "" },
-    { text: "Videomarcador 360°", pos: new THREE.Vector3(0, 36.8, -30), cls: "gold" }
+    { text: "Videomarcador 360°", pos: new THREE.Vector3(0, 36.8, -30), cls: "gold" },
+    { text: "Metro Bernabéu L10", pos: new THREE.Vector3(-122, 10.5, -4), cls: "" },
+    { text: "Tienda Oficial RM", pos: new THREE.Vector3(-108, 7.6, -56), cls: "gold" },
+    { text: "Parque y Estanque (Patos)", pos: new THREE.Vector3(175, 7.2, 46), cls: "" },
+    { text: "Galería Interior · Locales", pos: new THREE.Vector3(0, 16.0, -49), cls: "uv" }
   ];
   if (CONFIG.showConcertStage) {
     annoDefs.push({ text: "Escenario Principal", pos: new THREE.Vector3(-30, 22, 0), cls: "gold" });
@@ -2818,7 +4567,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     updateAnnotations();
   });
 
+  btnFollowBall.addEventListener("click", function () {
+    followBall = !followBall;
+    btnFollowBall.classList.toggle("active-gold", followBall);
+    if (followBall) camTransition = null;
+  });
+
   btnResetCam.addEventListener("click", function () {
+    followBall = false;
+    btnFollowBall.classList.remove("active-gold");
     camTransition = {
       startPos: camera.position.clone(),
       endPos: activePreset.pos.clone(),
@@ -2869,21 +4626,57 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       applyHypogeumProgress(liveHypoPct);
     }
 
-    // Oleada de público exterior y peatones caminando (InstancedMesh)
+    // Tráfico urbano animado por las avenidas
+    if (carBodyInst && trafficCars.length > 0) {
+      for (let ti = 0; ti < trafficCars.length; ti++) {
+        const tc = trafficCars[ti];
+        tc.pos += tc.dir * tc.speed * dt;
+        const limit = tc.axis === "x" ? 215 : 200;
+        if (tc.pos > limit) tc.pos = -limit;
+        if (tc.pos < -limit) tc.pos = limit;
+        const cx = tc.axis === "x" ? tc.pos : tc.laneX;
+        const cz = tc.axis === "z" ? tc.pos : tc.laneZ;
+        placeCarInstance(carSpots.length + ti, cx, cz, tc.ry, null);
+      }
+      carBodyInst.instanceMatrix.needsUpdate = true;
+      carCabinInst.instanceMatrix.needsUpdate = true;
+      carHeadInst.instanceMatrix.needsUpdate = true;
+      carTailInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Semáforos ciclando Verde → Ámbar → Rojo
+    trafficLights.forEach(tl => {
+      const cyc = (t * 0.45 + tl.phase) % 6.0;
+      tl.gMat.color.setHex(cyc < 2.6 ? 0x22c55e : 0x14532d);
+      tl.yMat.color.setHex((cyc >= 2.6 && cyc < 3.4) ? 0xfacc15 : 0x3f3f46);
+      tl.rMat.color.setHex(cyc >= 3.4 ? 0xef4444 : 0x450a0a);
+    });
+
+    // Chorros de agua animados en Parque Bernabéu
+    fountainJets.forEach(fj => {
+      const sc = 0.8 + 0.35 * Math.sin(t * 4.5 + fj.phase);
+      fj.mesh.scale.set(1, sc, 1);
+    });
+
+    // Oleada de hinchas y peatones exteriores (orientados hacia su marcha)
     if (pedBodyInst && pedHeadInst) {
       for (let i = 0; i < pedCount; i++) {
         const pd = pedData[i];
-        let x = pd.bx, z = pd.bz, bob = 0;
+        let x = pd.bx, z = pd.bz, bob = 0, ry = 0;
         if (pd.isWalker) {
-          const offset = Math.sin(t * 0.22 + pd.phase) * pd.span;
-          if (pd.axis === 0) z += offset;
-          else x += offset;
+          const ph = t * pd.speed + pd.phase;
+          const offset = Math.sin(ph) * pd.span;
+          const dir = Math.cos(ph) >= 0 ? 1 : -1;
+          if (pd.axis === 0) { z += offset; ry = dir > 0 ? Math.PI / 2 : -Math.PI / 2; }
+          else { x += offset; ry = dir > 0 ? 0 : Math.PI; }
           bob = Math.abs(Math.sin(t * 5.2 + pd.phase)) * 0.14;
+        } else if (pd.role === "cheering") {
+          bob = Math.abs(Math.sin(t * 4.8 + pd.phase)) * 0.24;
         } else {
-          bob = Math.sin(t * 2.2 + pd.phase) * 0.05;
+          bob = Math.sin(t * 2.1 + pd.phase) * 0.05;
         }
         dummy.position.set(x, 0.65 * pd.scale + bob, z);
-        dummy.rotation.set(0, 0, 0);
+        dummy.rotation.set(0, ry, 0);
         dummy.scale.set(pd.scale, pd.scale, pd.scale);
         dummy.updateMatrix();
         pedBodyInst.setMatrixAt(i, dummy.matrix);
@@ -2896,21 +4689,121 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       pedHeadInst.instanceMatrix.needsUpdate = true;
     }
 
+    // Banderas exteriores en Fan Zone
+    if (extFlagInst) {
+      for (let i = 0; i < extFlagData.length; i++) {
+        const fd = extFlagData[i];
+        dummy.position.set(fd.x + 0.72, 2.75, fd.z);
+        dummy.rotation.set(0, Math.sin(t * 4.2 + fd.phase) * 0.45, Math.sin(t * 3.1 + fd.phase) * 0.14);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        extFlagInst.setMatrixAt(i, dummy.matrix);
+      }
+      extFlagInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Animales: bandada de aves en vuelo con aleteo (rumbo tangente exacto)
+    for (let i = 0; i < birdCount; i++) {
+      const bd = birdData[i];
+      const ang = t * bd.speed + bd.phase;
+      const bx = bd.centerX + Math.cos(ang) * bd.radius;
+      const bz = bd.centerZ + Math.sin(ang) * bd.radius * 0.78;
+      const vx = -Math.sin(ang) * bd.radius * bd.speed;
+      const vz = Math.cos(ang) * bd.radius * 0.78 * bd.speed;
+      const by = bd.alt + Math.sin(t * 1.4 + bd.phase) * 2.8;
+      const flap = Math.sin(t * bd.flapSpeed + bd.phase) * 0.52;
+      const heading = Math.atan2(-vz, vx);
+      const wingOffX = -Math.sin(heading) * 0.52;
+      const wingOffZ = -Math.cos(heading) * 0.52;
+      dummy.position.set(bx + wingOffX, by, bz + wingOffZ);
+      dummy.rotation.set(flap, heading + Math.PI / 2, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      birdWingL.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(bx - wingOffX, by, bz - wingOffZ);
+      dummy.rotation.set(-flap, heading + Math.PI / 2, 0);
+      dummy.updateMatrix();
+      birdWingR.setMatrixAt(i, dummy.matrix);
+    }
+    birdWingL.instanceMatrix.needsUpdate = true;
+    birdWingR.instanceMatrix.needsUpdate = true;
+
+    // Palomas picoteando por la plaza
+    for (let i = 0; i < pigeonData.length; i++) {
+      const pg = pigeonData[i];
+      const hop = Math.max(0, Math.sin(t * 4.2 + pg.phase)) * 0.14;
+      dummy.position.set(pg.bx + Math.sin(t * 0.5 + pg.phase) * 0.8, 0.2 + hop, pg.bz + Math.cos(t * 0.4 + pg.phase) * 0.8);
+      dummy.rotation.set(0, t * 0.6 + pg.phase, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      pigeonInst.setMatrixAt(i, dummy.matrix);
+    }
+    pigeonInst.instanceMatrix.needsUpdate = true;
+
+    // Patos nadando en el estanque de Parque Bernabéu (rumbo tangente exacto)
+    for (let i = 0; i < duckCount; i++) {
+      const dk = duckData[i];
+      const a = t * dk.speed + dk.phase;
+      const dx = parkCenter.x + Math.cos(a) * dk.rx;
+      const dz = parkCenter.z + Math.sin(a) * dk.rz;
+      const dvx = -Math.sin(a) * dk.rx * dk.speed;
+      const dvz = Math.cos(a) * dk.rz * dk.speed;
+      const ry = Math.atan2(-dvz, dvx);
+      dummy.position.set(dx, 0.20, dz);
+      dummy.rotation.set(0, ry, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      duckBodyInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(dx + Math.cos(ry) * 0.42, 0.44, dz - Math.sin(ry) * 0.42);
+      dummy.updateMatrix();
+      duckHeadInst.setMatrixAt(i, dummy.matrix);
+    }
+    duckBodyInst.instanceMatrix.needsUpdate = true;
+    duckHeadInst.instanceMatrix.needsUpdate = true;
+
+    // Perros paseando con cola animada
+    dogGroups.forEach(dg => {
+      const dd = dg.data;
+      const ph = t * dd.speed + dd.phase;
+      const off = Math.sin(ph) * dd.span;
+      const dir = Math.cos(ph) >= 0 ? 1 : -1;
+      if (dd.axis === "z") {
+        dg.group.position.set(dd.x, 0, dd.z + off);
+        dg.group.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+      } else {
+        dg.group.position.set(dd.x + off, 0, dd.z);
+        dg.group.rotation.y = dir > 0 ? 0 : Math.PI;
+      }
+      dg.tail.rotation.y = Math.sin(t * 11.0 + dd.phase) * 0.45;
+    });
+
+    // Ardillas saltando cerca de los árboles del parque
+    for (let i = 0; i < squirrelData.length; i++) {
+      const sq = squirrelData[i];
+      const hop = Math.abs(Math.sin(t * 5.0 + sq.phase)) * 0.35;
+      dummy.position.set(sq.bx + Math.sin(t * 1.1 + sq.phase) * 2.2, 0.16 + hop, sq.bz + Math.cos(t * 0.9 + sq.phase) * 2.0);
+      dummy.rotation.set(0, t + sq.phase, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      squirrelInst.setMatrixAt(i, dummy.matrix);
+    }
+    squirrelInst.instanceMatrix.needsUpdate = true;
+
     // Deriva sutil de partículas atmosféricas
     atmPoints.rotation.y = t * 0.015;
     atmPoints.position.y = Math.sin(t * 0.4) * 1.2;
 
-    // Cinemática de partido (jugadores + balón)
-    if (matchGroup && matchGroup.visible) {
-      playersAnim.forEach(p => {
-        p.group.position.x = p.bx + Math.sin(t * 0.7 + p.phase) * 2.2;
-        p.group.position.z = p.bz + Math.cos(t * 0.6 + p.phase) * 1.6;
-      });
-      if (ballMesh) {
-        ballMesh.position.x = Math.sin(t * 1.1) * 22;
-        ballMesh.position.z = Math.sin(t * 2.2) * 11;
-        ballMesh.position.y = 0.34 + Math.abs(Math.sin(t * 3.8)) * 0.75;
-      }
+    // Simulación realista de partido de fútbol
+    updateMatchSimulation(dt, t);
+
+    // Cámara seguimiento opcional de la pelota
+    if (followBall && ballMesh && matchGroup && matchGroup.visible) {
+      const targetLook = new THREE.Vector3(ballMesh.position.x, Math.max(1.2, ballMesh.position.y), ballMesh.position.z);
+      const desiredCam = new THREE.Vector3(ballMesh.position.x - 24, 15.5, ballMesh.position.z + 28);
+      controls.target.lerp(targetLook, Math.min(1, dt * 4.5));
+      camera.position.lerp(desiredCam, Math.min(1, dt * 2.6));
     }
 
     // Drone show animado sobre el estadio en Concierto
@@ -2932,7 +4825,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       droneInst.instanceMatrix.needsUpdate = true;
     }
 
+    const isGoalCelebration = matchState && matchState.goalFlashTimer > 0;
     adRibbonTex.offset.x = (t * 0.06) % 1;
+    if (isGoalCelebration) {
+      adRibbonMat.color.setHSL(0.12, 0.95, 0.62 + 0.16 * Math.sin(t * 16));
+    } else {
+      adRibbonMat.color.setHex(0xffffff);
+    }
 
     if (t - lastBoardUpdate > 0.12) {
       updateScoreboardCanvas(t);
@@ -2940,17 +4839,50 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       lastBoardUpdate = t;
     }
 
-    const hueShift = (CONFIG.scenario === C.SCENARIO_CONCERT)
-      ? (0.82 + Math.sin(t * 0.8) * 0.14)
-      : (CONFIG.scenario === C.SCENARIO_ENGINEERING ? 0.77 : 0.58 + Math.sin(t * 0.45) * 0.04);
+    const hueShift = isGoalCelebration
+      ? 0.12
+      : ((CONFIG.scenario === C.SCENARIO_CONCERT)
+          ? (0.82 + Math.sin(t * 0.8) * 0.14)
+          : (CONFIG.scenario === C.SCENARIO_ENGINEERING ? 0.77 : 0.58 + Math.sin(t * 0.45) * 0.04));
     const sat = CONFIG.lighting === C.LIGHTING_DAY ? 0.45 : 0.9;
-    const lightVal = CONFIG.lighting === C.LIGHTING_DAY ? 0.72 : 0.62;
+    const lightVal = isGoalCelebration ? (0.62 + 0.18 * Math.sin(t * 14)) : (CONFIG.lighting === C.LIGHTING_DAY ? 0.72 : 0.62);
     ledStripMaterials.forEach((m, idx) => {
       m.color.setHSL((hueShift + idx * 0.03) % 1.0, sat, lightVal);
     });
 
     cornerFlags.forEach(cf => { cf.pennant.rotation.y = Math.sin(t * 4.5 + cf.phase) * 0.25; });
-    if (crowdMesh) crowdMesh.position.y = Math.sin(t * 2.1) * 0.14;
+    if (crowdMesh && crowdData.length > 0) {
+      // "La Ola" mexicana recorriendo el graderío + salto euforia en gol
+      const waveAng = (t * 0.9) % (Math.PI * 2);
+      for (let i = 0; i < crowdData.length; i++) {
+        const cd = crowdData[i];
+        let diff = Math.abs(cd.ang - waveAng);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        const waveBoost = diff < 0.42 ? Math.cos((diff / 0.42) * Math.PI * 0.5) * 1.15 : 0;
+        const goalJump = isGoalCelebration ? Math.abs(Math.sin(t * 9.0 + cd.phase)) * 1.45 : 0;
+        dummy.position.set(cd.x, cd.y + waveBoost + goalJump, cd.z);
+        dummy.rotation.set(0, -cd.ang, 0);
+        dummy.scale.set(1, cd.scY + (waveBoost + goalJump) * 0.2, 1);
+        dummy.updateMatrix();
+        crowdMesh.setMatrixAt(i, dummy.matrix);
+      }
+      crowdMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (intFlagInst) {
+      for (let i = 0; i < intFlagData.length; i++) {
+        const fd = intFlagData[i];
+        const gAmp = isGoalCelebration ? 0.85 : 0.35;
+        dummy.position.set(fd.x, fd.y + (isGoalCelebration ? Math.abs(Math.sin(t * 8 + fd.phase)) * 1.1 : 0), fd.z);
+        dummy.rotation.set(0, -fd.ang + Math.sin(t * 4.5 + fd.phase) * gAmp, Math.sin(t * 3.8 + fd.phase) * 0.18);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        intFlagInst.setMatrixAt(i, dummy.matrix);
+      }
+      intFlagInst.instanceMatrix.needsUpdate = true;
+    }
+    if (flashPoints) {
+      flashPoints.material.opacity = isGoalCelebration ? (0.45 + 0.5 * Math.abs(Math.sin(t * 16))) : (Math.sin(t * 9) > 0.92 ? 0.55 : 0.08);
+    }
     if (concertCrowdInst) concertCrowdInst.position.y = Math.abs(Math.sin(t * 3.6)) * 0.28;
 
     concertBeams.forEach(b => {

@@ -14,6 +14,7 @@ import streamlit.components.v1 as components
 from stadium_3d import (
     ANALYTICS_OVERLAYS,
     CAMERA_AERIAL,
+    CAMERA_CITY,
     CAMERA_HYPOGEUM,
     CAMERA_PITCH,
     CAMERA_TOP,
@@ -61,6 +62,7 @@ CAMERA_OPTIONS = [
     CAMERA_PITCH,
     CAMERA_HYPOGEUM,
     CAMERA_TOP,
+    CAMERA_CITY,
 ]
 
 SCENARIO_PRESETS: dict[str, dict[str, Any]] = {
@@ -1027,6 +1029,7 @@ def _render_sidebar() -> tuple[str, int, int, int, str, str, str, bool, int]:
             CAMERA_PITCH: "⚽ A ras de césped",
             CAMERA_HYPOGEUM: "🏗️ Hipogeo (6 niv.)",
             CAMERA_TOP: "🛰️ Cenital",
+            CAMERA_CITY: "🏙️ Plaza / Ciudad",
         }
         col_a, col_b = st.columns(2)
         with col_a:
@@ -1063,6 +1066,14 @@ def _render_sidebar() -> tuple[str, int, int, int, str, str, str, bool, int]:
                 on_click=_set_camera_preset,
                 args=(CAMERA_TOP,),
             )
+        st.button(
+            short_labels[CAMERA_CITY],
+            key="cam_btn_city",
+            use_container_width=True,
+            type="primary" if active_camera == CAMERA_CITY else "secondary",
+            on_click=_set_camera_preset,
+            args=(CAMERA_CITY,),
+        )
 
         with st.expander("Ajustes de visor", expanded=False):
             viewer_height = int(
